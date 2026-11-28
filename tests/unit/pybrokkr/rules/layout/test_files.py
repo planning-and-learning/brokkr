@@ -86,6 +86,27 @@ def test_each_rule_reports(tmp_path: Path) -> None:
     assert ("python/src/pylib/search/ground/", "mirrors no component under include/ or src/") in found
 
 
+def test_a_module_directory_mirrors_no_component(tmp_path: Path) -> None:
+    """A directory that is imported (an __init__.py, no binding source but module.cpp and module.hpp) is exempt."""
+    module = "python/src/pylib/core/ground/deterministic"
+    files = [
+        *ALLOWED,
+        "python/src/pylib/core/ground/__init__.py",
+        "python/src/pylib/core/ground/module.cpp",
+        f"{module}/__init__.py",
+        f"{module}/module.cpp",
+        f"{module}/module.hpp",
+    ]
+    assert check(repository(tmp_path / "modules", files)) == []
+    # A binder in it makes it a binding directory again, and a module.cpp without an __init__.py is one too.
+    found = {(each.path, each.rule) for each in check(repository(tmp_path / "binder", [*files, f"{module}/plans.hpp"]))}
+    assert (f"{module}/", "mirrors no component under include/ or src/") in found
+    assert ("python/src/pylib/core/ground/", "mirrors no component under include/ or src/") in found
+    unpackaged_module = [*ALLOWED, "python/src/pylib/core/lifted/module.cpp"]
+    found = {(each.path, each.rule) for each in check(repository(tmp_path / "unpackaged", unpackaged_module))}
+    assert ("python/src/pylib/core/lifted/", "mirrors no component under include/ or src/") in found
+
+
 def test_a_python_package_has_no_findings(tmp_path: Path) -> None:
     files = [
         *REQUIRED,

@@ -222,17 +222,42 @@ def unmatched(files: list[str], lib: str | None) -> list[Finding]:
     return [Finding(each, "no pattern allows it") for each in files if not any(p.fullmatch(each) for _, p in compiled)]
 
 
+MODULE_SOURCES = ("module.cpp", "module.hpp")
+
+
+def module_directories(files: list[str], package: str) -> set[str]:
+    """The module directories of Python package `package`: with an __init__.py and no binding source but MODULE_SOURCES.
+
+    A module directory is a module a user imports, and holds what instantiates the binders for it; it mirrors no
+    component (python/src/pytyr/planning/ground/deterministic/ is pytyr.planning.ground.deterministic).
+    """
+    root = f"python/src/{package}/"
+    packages: set[str] = set()
+    binders: set[str] = set()
+    for each in files:
+        if each.startswith(root):
+            path = PurePosixPath(each[len(root) :])
+            if path.name == "__init__.py":
+                packages.add(str(path.parent))
+            elif path.suffix in {".cpp", ".hpp"} and path.name not in MODULE_SOURCES:
+                binders.add(str(path.parent))
+    return packages - binders
+
+
 def binding_directories(files: list[str], package: str) -> set[str]:
     """The directories of Python package `package` with binding sources (.cpp, .hpp), and their parents.
 
-    These mirror C++ components; a directory of Python code only need not.
+    These mirror C++ components; a directory of Python code only need not, nor a module directory
+    (module_directories), which asks nothing of its parents either.
     """
     root = f"python/src/{package}/"
+    modules = module_directories(files, package)
     found: set[str] = set()
     for each in files:
         if each.startswith(root) and each.endswith((".cpp", ".hpp")):
             parts = PurePosixPath(each[len(root) :]).parts[:-1]
-            found.update("/".join(parts[: depth + 1]) for depth in range(len(parts)))
+            if "/".join(parts) not in modules:
+                found.update("/".join(parts[: depth + 1]) for depth in range(len(parts)))
     return found
 
 

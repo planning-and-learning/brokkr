@@ -71,11 +71,17 @@ further ``<component>/`` directories, to any depth; ``...`` stands for the same 
    │   │       │                   module's are generated at install, brokkr_install_python_stubs)
    │   │       ├── py.typed        the package is typed (PEP 561)
    │   │       ├── <name>.py
-   │   │       └── <component>/    components nest to any depth
+   │   │       ├── <component>/    components nest to any depth
+   │   │       │   ├── __init__.py
+   │   │       │   ├── <name>.cpp  bindings of the component
+   │   │       │   ├── <name>.hpp
+   │   │       │   └── <component>/
+   │   │       │       └── ...
+   │   │       └── <module>/       a module directory: imported, mirrors no component; nests to any depth
    │   │           ├── __init__.py
-   │   │           ├── <name>.cpp  bindings of the component
-   │   │           ├── <name>.hpp
-   │   │           └── <component>/
+   │   │           ├── module.cpp  instantiates the binders for this module
+   │   │           ├── module.hpp
+   │   │           └── <module>/
    │   │               └── ...
    │   ├── examples/               Python examples
    │   └── tests/                  pytest
@@ -243,10 +249,14 @@ Python package
    * - ``python/src/module.cpp``
      - The extension module's entry point.
    * - ``python/src/py<lib>/``
-     - The bindings, mirroring ``include/<lib>/`` (``python/src/pytyr/planning/algorithms/astar_eager/`` binds
-       ``include/tyr/planning/algorithms/astar_eager.hpp``; a variant the C++ code takes as a template argument, as the
-       task kind, is a submodule: ``astar_eager/ground/``), and the package's Python files. A directory of Python code
-       only, with no C++ counterpart, may sit anywhere in the package.
+     - The bindings, mirroring ``include/<lib>/`` (``python/src/pytyr/planning/states/`` binds
+       ``include/tyr/planning/states/``), and the package's Python files. A directory of the package binds, is
+       imported, or both. It binds where it mirrors a header directory: its ``<name>.hpp`` is a function template that
+       binds its headers into a module it is given. It is imported where it has an ``__init__.py``; with a
+       ``module.cpp`` that instantiates the binders for it and nothing else to bind, it is a module directory, which
+       mirrors no component (:rule:`L1.3`): a variant the C++ code takes as a template argument, as the task kind,
+       is such a module (``python/src/pytyr/planning/ground/`` is ``pytyr.planning.ground``). A directory of Python
+       code only, with no C++ counterpart, may sit anywhere in the package.
    * - ``python/native/``, ``python/pyproject.toml``
      - urd only, at the head of the chain: the third-party native libraries the chain uses, built as the
        ``pyurd-native`` wheel (:doc:`release_cycle`), one directory per dependency (its ``CMakeLists.txt``, patches,
@@ -441,7 +451,9 @@ These rules are about structure, which a pattern cannot state, and are checked b
   :ruleid:`L1.3` :decidable:`decidable`
   **Mirroring**: a directory under ``tests/unit/`` or ``benchmarks/`` (other than ``support/``, ``suites/``,
   ``results/`` and ``tools/``), and a directory of ``python/src/py<lib>/`` that holds binding sources (``.cpp``,
-  ``.hpp``) or is a parent of one that does, names a component that exists under ``include/<lib>/`` or ``src/``.
+  ``.hpp``) or is a parent of one that does, names a component that exists under ``include/<lib>/`` or ``src/``. A
+  module directory is exempt, and asks nothing of its parents: a directory with an ``__init__.py`` whose only binding
+  sources are ``module.cpp`` and ``module.hpp``. It is a module a user imports, and mirrors no component.
 
   :Name: ``layout-mirroring``
   :Check: ``python -m pybrokkr.rules L1.3``
