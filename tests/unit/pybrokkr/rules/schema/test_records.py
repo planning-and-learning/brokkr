@@ -1003,7 +1003,6 @@ BUILDER_PRELUDE = """#pragma once
 namespace urd {
 template<typename T, typename C> struct builder;
 template<typename M, typename C> using built_t = M;
-template<typename M, typename C> using built_only_t = M;
 """
 
 
@@ -1039,19 +1038,36 @@ private:
     assert not [each for each in check(root, database)["S2"] if "atom_builder" in each.path]
 
 
-def test_a_builder_may_hold_a_field_only_built(tmp_path: Path) -> None:
+@pytest.mark.parametrize("initializer", ["= 1", "{1}"])
+def test_a_builder_field_with_a_default_member_initializer(tmp_path: Path, initializer: str) -> None:
     root, database = library(tmp_path)
     with_builder(
         root,
-        """    urd::key<lib::Atom> index;
-    urd::built_only_t<urd::index<lib::Predicate>, C> predicate;
-    urd::built_t<urd::flat_vector<std::uint32_t>, C> objects;
+        f"""    urd::key<lib::Atom> index;
+    urd::built_t<urd::index<lib::Predicate>, C> predicate;
+    urd::built_t<std::uint32_t, C> objects {initializer};
     static constexpr auto fields() noexcept
-    {
-        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {};
-    }""",
+    {{
+        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {{}};
+    }}""",
     )
-    assert not [each for each in check(root, database)["S2"] if "atom_builder" in each.path]
+    found = {each.rule for each in check(root, database)["S2"] if "atom_builder" in each.path}
+    message = "builder<lib::Atom> has the field {} with a default member initializer: a builder's fields start at their"
+    assert f"{message.format('objects')} type's default" in found
+    assert f"{message.format('predicate')} type's default" not in found
+
+
+def test_a_record_field_with_a_default_member_initializer_is_not_s2s(tmp_path: Path) -> None:
+    root, database = library(tmp_path)
+    path = root / "include/lib/atom_data.hpp"
+    path.write_text(
+        path.read_text().replace("urd::index<lib::Predicate> predicate;", "urd::index<lib::Predicate> predicate {};")
+    )
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "-C", str(root), "add", "."], check=True)
+    found = [each.rule for rule in check(root, database).values() for each in rule]
+    assert not [each for each in found if "default member initializer" in each]
 
 
 def test_a_builder_that_breaks_s2(tmp_path: Path) -> None:

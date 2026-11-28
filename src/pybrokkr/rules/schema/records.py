@@ -1647,8 +1647,8 @@ class Defined:
     several: list[tuple[str, str, int]] = field(default_factory=list[tuple[str, str, int]])
 
 
-# A builder's field in the built form of its record's field, or in that form with its children held only built.
-BUILT = ("urd::built_t<", "urd::built_only_t<")
+# A builder's field in the built form of its record's field.
+BUILT = "urd::built_t<"
 
 
 def declared_static(method: ci.Cursor) -> bool:
@@ -1667,6 +1667,15 @@ def declared_const(method: ci.Cursor) -> bool:
     return re.search(r"\)\s*const\b", method.type.spelling) is not None
 
 
+def initialized(member: ci.Cursor) -> bool:
+    """Whether the data member `member` has a default member initializer: an = or { after its name, as written."""
+    tokens = words(member)
+    return any(
+        word == member.spelling and position + 1 < len(tokens) and tokens[position + 1] in {"=", "{"}
+        for position, word in enumerate(tokens)
+    )
+
+
 def builder_field_findings(fields: list[ci.Cursor]) -> tuple[list[str], list[str], bool, list[str]]:
     """A builder's fields (S2): names, types built from, whether indexed, and what of them S2 does not allow.
 
@@ -1679,6 +1688,9 @@ def builder_field_findings(fields: list[ci.Cursor]) -> tuple[list[str], list[str
     names: list[str] = []
     built: list[str] = []
     for each in fields:
+        if initialized(each):
+            starts = "a builder's fields start at their type's default"
+            say.append(f"has the field {each.spelling} with a default member initializer: {starts}")
         if each.spelling == "index":
             continue
         names.append(each.spelling)
@@ -1687,7 +1699,7 @@ def builder_field_findings(fields: list[ci.Cursor]) -> tuple[list[str], list[str
             built.append(argument_of(written, 0))
         else:
             built.append("")
-            expected = "urd::built_t<its record's field, context> (or urd::built_only_t)"
+            expected = "urd::built_t<its record's field, context>"
             say.append(f"has the field {each.spelling} of type {written}, not {expected}")
     return names, built, indexed, say
 

@@ -173,22 +173,17 @@ record from its builder or its ``urd::data<T>``.
 
 .. note::
 
-   **A key that is a handle.** A record whose Store names it by a handle rather than a number (a state's storage, by
-   its pool's tree handle) says so by a specialization ``urd::key_value_of<T>`` beside the tag: ``type``, the handle,
-   and ``none``, the handle that names nothing. Its key is ``urd::key<T>`` as any other's; ``urd::index<T>`` names a
-   number and does not exist for it.
-
-.. note::
-
-   **The stored form.** A lookup hands a record out as ``urd::stored_ref<T>``, by value: by default a reference to the
-   stored ``urd::data<T>``. A record kept in a representation of its own specializes the two together:
-   ``urd::stored_ref_of<T>`` names what a lookup hands out, and ``urd::data<T>`` stays the owning form it is inserted
-   and found from. A row is stored packed at its columns' widths: ``stored_ref_of<Row<F>>`` is ``PackedRow<F>``, a
-   reader of its bits, and ``data<Row<F>>`` holds its relation and its values. How each field is read from the stored
-   form is a specialization ``urd::stored_field<Member, Stored>`` beside it (a row's values: its bits; its relation: its
-   slot's). A state's storage is stored in its pool's tree, its lookup a reader of the pool and its key, its values
-   unpacked on reading. The views read every form through the same mixin (S3). This is the one customization point of
-   how a record is stored.
+   **A compressed record.** A lookup hands a record out as ``urd::stored_ref<T>``, by value: by default a reference to
+   the stored ``urd::data<T>``, each field read in place, under a numbered key. A kind its Store keeps in a form of its
+   own declares so by one specialization ``urd::compressed_form<T>`` beside the tag: ``using ref = R;``, what a lookup
+   hands out; ``template<auto Member> static auto read(const R&);``, each field of ``data<T>`` read from it; and, only
+   where the Store names a record by a handle rather than a number, ``using key_value = H;`` and ``static constexpr H
+   none;``, the handle that names nothing (its key is ``urd::key<T>`` as any other's; ``urd::index<T>`` names a number
+   and does not exist for it). ``urd::data<T>`` stays the owning form a record is inserted and found from. A row is
+   stored packed at its columns' widths: its ``ref`` is ``PackedRow<F>``, a reader of its bits and of its slot's
+   relation. A state's storage is stored in its pool's tree, its ``ref`` a reader of the pool and its key, its values
+   unpacked on reading, named by the pool's handle. The views read every form through the same mixin (S3). This is the
+   one customization point of how a record is stored.
 
 - .. rule:: schema-record-data
   .. rule:: S1
@@ -288,11 +283,10 @@ record from its builder or its ``urd::data<T>``.
   #. ``urd::key<T> index;``, where its record has one;
   #. for each field of ``data<T>``, in its order and under its name, ``urd::built_t<M, Context> <field>;``, where ``M``
      is the field's type in the record and ``Context`` the repository that holds ``M``'s records (``C`` for the
-     record's own). ``built_t`` gives the built form: an index becomes a child (its index, or a handle that owns a
-     builder or a record not interned yet), a ``urd::data<T>`` its builder, urd's flat containers std's (a
-     ``flat_vector`` a ``std::vector``), anything else stays as it is. A field whose children the builder always
-     builds is ``urd::built_only_t<M, Context> <field>;`` instead: the same form with each child a builder's handle
-     alone (``urd::built_child``), which its readers read as the builder's view, with no form to tell apart;
+     record's own). ``built_t`` gives the built form: a key becomes a child (``urd::child``: the key, or a handle
+     that owns a builder or a record not interned yet), a ``urd::data<T>`` its builder, urd's flat containers std's
+     (a ``flat_vector`` a ``std::vector``), anything else stays as it is; a library gives a member a built form of
+     its own by ``urd::built_form`` (below);
   #. ``fields()``, as its record's, by member pointers of the builder, and ``identifying_members()`` where its record
      declares it;
   #. public member functions that change it, none ``const`` and none ``static``: a builder is read through its view
@@ -302,10 +296,12 @@ record from its builder or its ``urd::data<T>``.
      (S4).
 
   A builder declares nothing else: no base, constructor, alias, variable, friend, nor a member that refers to its
-  context. A builder whose child owns a record is move-only; ``urd::clone`` copies it deeply. A handle a builder or a
-  record holds is never null: a child held only built is made with its builder (``urd::built_only_t<urd::index<U>, C>
-  <field> = urd::make_owned<urd::builder<U, C>>();``), a list's as they are added, and a builder is not moved out of
-  its handle. The lifted atoms' builder:
+  context. Its fields have no default member initializer: each starts at its type's default (a child holds its key,
+  the none key, a builder held in place is default-made, a value is value-initialized), and anything else is written
+  by whoever checks the builder out. A builder whose child owns a record is move-only; ``urd::clone`` copies it deeply.
+  A child's handle is never null: a child holds its key until it is given a builder, drawn from a repository's pool
+  (``urd::builder_of(child, pool)``, or ``builder_of(child, make)``), or a record of its own; a builder is not moved
+  out of its handle. The lifted atoms' builder:
 
   .. code-block:: cpp
 
