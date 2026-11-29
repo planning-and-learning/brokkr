@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """The directory layout of a repository, as docs/directory_layout.rst states it: each file allowed, each structure kept.
 
 A tracked file (``git ls-files``, relative to the repository root) is allowed where one pattern of the layout matches it

@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """pybrokkr: build tooling for native C++ libraries shipped as Python wheels.
 
 - CMake helpers (``find_package(brokkr)``): bundled native prefixes, relative rpaths into sibling provider wheels,

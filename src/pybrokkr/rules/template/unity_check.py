@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """File-local functions that a unity batch would put into one translation unit, found with libclang (from PyPI).
 
 A batch (``brokkr_unity_directories``; template rule T5, template-split-by-cost) compiles the sources of a

@@ -7,7 +7,7 @@ name = "pybrokkr"
 version = "0.3.1"
 description = "Build tooling for native C++ libraries shipped as Python wheels: CMake helpers and a scikit-build-core backend"
 readme = "README.md"
-license = "GPL-3.0-or-later"
+license = "AGPL-3.0-only"
 requires-python = ">=3.11"
 authors = [{ name = "Dominik Drexler", email = "dominik.drexler@liu.se" }]
 dependencies = ["scikit-build-core>=1.0.3,<2"]

@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """pybrokkr.rules.layout.registered on a small repository: what counts as built or run, and what it reports."""
 
 import shutil

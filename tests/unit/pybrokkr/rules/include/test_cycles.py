@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """pybrokkr.rules.include.cycles on a small repository: how an include resolves, and each cycle it reports."""
 
 import itertools

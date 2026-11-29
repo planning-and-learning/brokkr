@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 # Types for the part of libclang's Python bindings pybrokkr.rules reads (coding.fallbacks, template.unity_check,
 # template.type_lists, schema.records); the bindings declare none.
 

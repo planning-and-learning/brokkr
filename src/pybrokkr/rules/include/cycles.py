@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """The include graph of a repository, as docs/include_rules.rst checks it: no header includes itself.
 
 An ``#include`` is read as it is written (pybrokkr.rules.references), in every ``#if`` branch, and resolved to a

@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """pybrokkr.rules.schema.records on a small library: a record that follows S1-S5, and one that breaks each."""
 
 import json
@@ -867,6 +867,68 @@ def test_a_record_bound_by_bind_record_is_bound(tmp_path: Path) -> None:
     (root / "python/src/pylib/module.cpp").write_text(folded)
     found = [each.rule for each in check(root, database)["S4"]]
     assert not any(each.startswith("Object ") for each in found), found
+
+
+MP11 = """namespace boost::mp11 {
+template<class... T> struct mp_list {};
+template<class T> struct mp_identity { using type = T; };
+template<template<class...> class F, class L> struct mp_transform_impl;
+template<template<class...> class F, template<class...> class L, class... T>
+struct mp_transform_impl<F, L<T...>> { using type = L<F<T>...>; };
+template<template<class...> class F, class L> using mp_transform = typename mp_transform_impl<F, L>::type;
+template<class L, class F> constexpr void mp_for_each(F&& f) {}
+}
+"""
+# bind_record in a fold over a type list: over a list's alias, a list written in place, and an alias template's list
+# in a template.
+FOLDED = {
+    "alias": """using Kinds = boost::mp11::mp_list<lib::Object>;
+void bind_kinds() {
+    boost::mp11::mp_for_each<boost::mp11::mp_transform<boost::mp11::mp_identity, Kinds>>(
+        [&]<typename K>(boost::mp11::mp_identity<K> /*kind*/) { urd::python::bind_record<K, int>(0); });
+}
+""",
+    "in place": """void bind_kinds() {
+    boost::mp11::mp_for_each<boost::mp11::mp_list<boost::mp11::mp_identity<lib::Object>>>(
+        [&]<typename K>(boost::mp11::mp_identity<K> /*kind*/) { urd::python::bind_record<K, int>(0); });
+}
+""",
+    "template": """template<typename C> using Kinds = boost::mp11::mp_list<lib::Object>;
+template<typename C> void bind_kinds() {
+    boost::mp11::mp_for_each<boost::mp11::mp_transform<boost::mp11::mp_identity, Kinds<C>>>(
+        [&]<typename T>(boost::mp11::mp_identity<T> /*kind*/) { urd::python::bind_record<T, C>(0); });
+}
+void bind_all() { bind_kinds<int>(); }
+""",
+}
+
+
+@pytest.mark.parametrize("form", list(FOLDED))
+def test_a_record_bound_by_bind_record_in_a_fold_is_bound(tmp_path: Path, form: str) -> None:
+    root, database = library(tmp_path)
+    folded = (
+        BINDING.replace("    urd::python::bind_index<lib::Object>(0);\n", "")
+        .replace("    urd::python::bind_data<lib::Object>(0);  // a record named by an alias\n", "")
+        .replace("    urd::python::bind_view<ObjectView>(0);\n", "")
+        .replace("namespace urd::python {", MP11 + "namespace urd::python {", 1)
+    )
+    assert "bind_data<lib::Object>" not in folded
+    (root / "python/src/pylib/module.cpp").write_text(folded + FOLDED[form])
+    found = [each.rule for each in check(root, database)["S4"]]
+    assert not any(each.startswith("Object ") for each in found), found
+
+
+def test_a_record_not_in_a_folded_list_is_not_bound(tmp_path: Path) -> None:
+    root, database = library(tmp_path)
+    folded = (
+        BINDING.replace("    urd::python::bind_index<lib::Object>(0);\n", "")
+        .replace("    urd::python::bind_data<lib::Object>(0);  // a record named by an alias\n", "")
+        .replace("namespace urd::python {", MP11 + "namespace urd::python {", 1)
+    )
+    unlisted = FOLDED["alias"].replace("mp_list<lib::Object>", "mp_list<lib::Atom>")
+    (root / "python/src/pylib/module.cpp").write_text(folded + unlisted)
+    found = [each.rule for each in check(root, database)["S4"]]
+    assert "Object is not bound with urd::python::bind_data" in found
 
 
 def test_a_bound_class_held_or_unnamed_is_no_hand_binding(tmp_path: Path) -> None:

@@ -411,6 +411,38 @@ record from its builder or its ``urd::data<T>``.
      field as its getter returns it, and ``stored``, the field written from what reads as it. A label that names
      nothing reads as itself.
 
+- .. rule:: schema-public-names
+  .. rule:: S3.1
+
+  :ruleid:`S3.1` :decidable:`decidable`
+  **A public name has no** ``get_`` **prefix.**
+
+  :Name: ``schema-public-names``
+  :Check: ``python -m pybrokkr.rules S3.1`` (with the compile database of a configured build)
+
+  What a view's getter is (S3), every public name is: a free function, a member function or a data member of any
+  class, in C++ and in Python, is named for what it returns or does (``size()``, ``repository()``), never
+  ``get_size()``. A member template its callers name with template arguments is ``get<T>()``, with no suffix.
+
+  The check reads the declarations of each tracked header under ``include/``: those at namespace scope outside an
+  anonymous or a ``detail`` namespace, and the public members of public classes. A name the repository only uses
+  (``std::get_if``) or another library declares is not the repository's own, and is no finding. The Python names
+  (the bindings' and a package's own) are reviewed by hand.
+
+- .. rule:: schema-call-shape
+  .. rule:: S3.2
+
+  :ruleid:`S3.2` :judgment:`judgment`
+  **What interns is named** ``intern``, **and a function's parameters come in one order: both as**
+  :rule:`C1` **and** :rule:`C2` **state them.**
+
+  :Name: ``schema-call-shape``
+
+  The names of functions and the order of their parameters hold for every function, not only a record's, and are
+  maintained with the coding rules: :rule:`C1` (``intern``, no ``register_<what>`` or ``intern_<type>``) and
+  :rule:`C2` (the receiver first, then the data, the other collaborators, the defaulted options, an output, a
+  callback), with the checks :rule:`C1.1`, :rule:`C2.1` and :rule:`C2.2`.
+
 - .. rule:: schema-record-binding
   .. rule:: S4
 
@@ -551,5 +583,6 @@ not being trivially copyable, it deletes its copy (S1), and Python reads its fie
 Status
 ------
 
-``python -m pybrokkr.rules S`` checks the five rules on every tracked file, tests included; what it reports is where a
-library does not follow them yet. A file it cannot parse is a finding, not a skip.
+``python -m pybrokkr.rules S`` checks S1 to S5 on every tracked file, tests included, and S3.1 on the headers under
+``include/``; what it reports is where a library does not follow them yet. A file it cannot parse is a finding, not a
+skip.

@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """Silent fallbacks in a C++ project, found with clang's own parser (libclang, from PyPI).
 
 A fallback is code that detects that something it needs does not hold (a capability, a successful result, a value)

@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """pybrokkr.rules.template.type_lists on a small library: named type lists pass, a specialization over one is found."""
 
 import json

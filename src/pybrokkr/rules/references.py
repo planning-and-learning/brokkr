@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """What a source file refers to, read from its text: the headers a C++ file includes, the modules a Python file imports.
 
 The layout's rules about use (pybrokkr.rules.layout.files, pybrokkr.rules.layout.registered) and the include graph

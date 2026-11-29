@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compile cost per translation unit, as template rule T18 (template-measure) measures it.
 
 Record a build: every compile's wall time and the compiler's peak memory (max RSS), one line per object, through

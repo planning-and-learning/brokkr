@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """Every tracked source is built and every test script is run, checked against the configured build.
 
 The layout (pybrokkr.rules.layout.files) says where a file may be; this says that the build uses it. A test source that

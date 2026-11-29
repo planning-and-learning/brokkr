@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """T20 (template-named-type-lists) of docs/template_rules.rst, checked with libclang (``pybrokkr[fallbacks]``).
 
 Every source of the compile database parses as it is compiled (a unity or generated source too, with what it includes

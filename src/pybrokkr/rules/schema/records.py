@@ -1,5 +1,5 @@
 # Copyright (C) 2026 Dominik Drexler
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: AGPL-3.0-only
 """The record schemas of docs/schema_rules.rst (S1 to S2), checked with libclang (``pybrokkr[fallbacks]``).
 
 Each tracked ``include/<lib>/**/*_data.hpp`` and its ``*_view.hpp`` parse as a translation unit that includes the header
@@ -1328,6 +1328,151 @@ def fold_tags(call: ci.Cursor, fold: str, parameters: tuple[str, ...] = ()) -> s
     return {(unqualified(tag), "", parameters)} if tag else set()
 
 
+FOR_EACH = "mp_for_each"
+IDENTITY = "boost::mp11::mp_identity<"
+
+
+def lambda_parameters(lambda_: ci.Cursor) -> tuple[str, ...]:
+    """The type parameters of the generic lambda `lambda_` as written: ``K`` of ``[&]<typename K>(...)``.
+
+    libclang hands out no node of them: they are the names after typename or class in the brackets after the capture.
+    """
+    tokens = words(lambda_)
+    if "]" not in tokens:
+        return ()
+    start = tokens.index("]") + 1
+    if start >= len(tokens) or tokens[start] != "<":
+        return ()
+    parameters: list[str] = []
+    depth = 0
+    for position in range(start, len(tokens)):
+        word = tokens[position]
+        depth += {"<": 1, ">": -1}.get(word, 0)
+        if depth == 0:
+            break
+        if word in {"typename", "class"} and position + 1 < len(tokens):
+            parameters.append(tokens[position + 1])
+    return tuple(parameters)
+
+
+def list_elements(text: str) -> list[str]:
+    """The top-level template arguments of the type list ``mp_list<…>`` written `text` (normalized)."""
+    elements: list[str] = []
+    position = 0
+    while element := argument_of(text, position):
+        elements.append(element)
+        position += 1
+    return elements
+
+
+def without_identity(text: str) -> str:
+    """The list `text` names, written: without the ``mp_transform<mp_identity, L>`` that wraps it, if it is wrapped."""
+    for wrapper in ("boost::mp11::mp_transform<", "mp_transform<"):
+        if text.startswith(wrapper) and argument_of(text, 0) in {"boost::mp11::mp_identity", "mp_identity"}:
+            return argument_of(text, 1)
+    return text
+
+
+def written_list(call: ci.Cursor) -> list[str]:
+    """The types the fold `call` (``mp_for_each<L>(f)``) runs over, as written.
+
+    L is a list written in place (``mp_list<A, B>``), or an alias or alias template of one (``NodeTypes<Tag>``), its
+    parameters replaced by the arguments the call writes.
+    """
+    listed = without_identity(written_argument(words(call), FOR_EACH))
+    if listed.startswith(("boost::mp11::mp_list<", "mp_list<")):
+        return list_elements(listed)
+    name = unqualified(listed.split("<", 1)[0])
+    declaration = next(
+        (
+            each.referenced
+            for each in call.walk_preorder()
+            if each.kind in REFERENCES
+            and each.referenced is not None
+            and (each.referenced.kind in ALIASES or each.referenced.kind == ci.CursorKind.TYPE_ALIAS_TEMPLATE_DECL)
+            and each.referenced.spelling == name
+        ),
+        None,
+    )
+    if declaration is None:
+        return []
+    # An alias template's alias, or the alias itself
+    alias = aliased(declaration) if declaration.kind == ci.CursorKind.TYPE_ALIAS_TEMPLATE_DECL else declaration
+    if alias is None:
+        return []
+    text = "".join(words(alias))
+    stands_for = text.split("=", 1)[1].removesuffix(";") if "=" in text else ""
+    parameters = [each.spelling for each in declaration.get_children() if each.kind in TEMPLATE_PARAMETERS]
+    for position, parameter in enumerate(parameters):
+        if argument := argument_of(listed, position):
+            stands_for = re.sub(rf"\b{re.escape(parameter)}\b", argument, stands_for)
+    if not stands_for.startswith(("boost::mp11::mp_list<", "mp_list<")):
+        return []  # a list computed (mp_append<...>): its types are known only instantiated
+    return list_elements(stands_for)
+
+
+def listed_types(call: ci.Cursor) -> list[tuple[str, bool]]:
+    """The types the fold `call` (``mp_for_each<L>(f)``) runs f over, each ``mp_identity<X>`` as X.
+
+    Each is (its spelling, whether canonical). Instantiated, they are L's elements, canonical, and those L names as
+    written (an alias of a record, as a tag is named); in a template, those written alone.
+    """
+    written: list[tuple[str, bool]] = []
+    for each in written_list(call):
+        element = normalized(each)
+        for identity in (IDENTITY, "mp_identity<"):
+            if element.startswith(identity) and element.endswith(">"):
+                element = element[len(identity) : -1]
+        written.append((element, False))
+    function = call.referenced
+    if function is None or function.get_num_template_arguments() <= 0:
+        return written
+    listed = function.get_template_argument_type(0).get_canonical()
+    elements: list[tuple[str, bool]] = []
+    for position in range(listed.get_num_template_arguments()):
+        element = listed.get_template_argument_type(position).get_canonical()
+        if element.spelling.startswith(IDENTITY) and element.get_num_template_arguments() == 1:
+            element = element.get_template_argument_type(0).get_canonical()
+        elements.append((element.spelling.replace(" ", ""), True))
+    return elements + written
+
+
+def for_each_tags(call: ci.Cursor, parameters: tuple[str, ...] = ()) -> dict[str, set[Tag]]:
+    """What the fold `call` (``mp_for_each<L>([&]<typename T>(mp_identity<T>) { ... })``) binds, by binder.
+
+    Each binder or fold over binders its lambda calls binds its argument as written, the lambda's type parameter
+    replaced by each type of L (listed_types). A canonical type (an instantiated fold's) binds by its namespaces; one
+    as written is a pattern over the `parameters` of the template it is written in.
+    """
+    tags: dict[str, set[Tag]] = {binder: set() for binder in BINDERS}
+    lambda_ = next((each for each in call.walk_preorder() if each.kind == ci.CursorKind.LAMBDA_EXPR), None)
+    if lambda_ is None:
+        return tags
+    own = lambda_parameters(lambda_)
+    if len(own) != 1:
+        return tags
+    # Each as (binder, its argument as written, the binder whose argument form it has: a fold's is a tag's)
+    written: list[tuple[str, str, str]] = []
+    for inner in lambda_.walk_preorder():
+        if inner.kind != ci.CursorKind.CALL_EXPR:
+            continue
+        name = callee(inner)
+        if name in BINDERS:
+            written.extend((name, text, name) for text in written_types(inner, name))
+        elif name in FOLDS:
+            text = written_argument(words(inner), name)
+            first = argument_of(f"{name}<{text}>", 0).strip() if text else ""
+            written.extend((binder, first, "bind_data") for binder in FOLDS[name] if first)
+    for element, canonical in listed_types(call):
+        for binder, text, form in written:
+            replaced = re.sub(rf"\b{re.escape(own[0])}\b", element, text)
+            if tag := tag_from(replaced, form):
+                # Its namespaces are known where it is the canonical type itself, not one written around it
+                with_namespaces = tag if canonical and tag == element else ""
+                tags[binder].add((unqualified(tag), with_namespaces, () if canonical else parameters))
+    return tags
+
+
 def tag_from(text: str, binder: str) -> str:
     """The tag a binder's template argument `text` binds.
 
@@ -1419,7 +1564,10 @@ def walk_outside_urd_python(cursor: ci.Cursor) -> Iterator[ci.Cursor]:
 
 
 def add_bound(tags: dict[str, set[Tag]], call: ci.Cursor, parameters: tuple[str, ...] = ()) -> None:
-    """Adds to `tags` what `call` binds, where it calls a binder (BINDERS) or a fold over binders (FOLDS)."""
+    """Adds to `tags` what `call` binds, where it calls a binder or a fold over binders (FOLDS, mp_for_each).
+
+    An mp_for_each folds over a type list a lambda that calls them (for_each_tags).
+    """
     if call.kind != ci.CursorKind.CALL_EXPR:
         return
     binder = callee(call)
@@ -1428,6 +1576,9 @@ def add_bound(tags: dict[str, set[Tag]], call: ci.Cursor, parameters: tuple[str,
     elif binder in FOLDS:
         for each in FOLDS[binder]:
             tags[each] |= fold_tags(call, binder, parameters)
+    elif binder == FOR_EACH:
+        for each, more in for_each_tags(call, parameters).items():
+            tags[each] |= more
 
 
 def bound(unit: ci.TranslationUnit, path: Path) -> dict[str, set[Tag]]:
