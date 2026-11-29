@@ -559,6 +559,30 @@ def test_a_record_identified_by_all_its_fields_names_none(tmp_path: Path, member
     ]
 
 
+def with_key_members(record: str, members: str) -> str:
+    """`record` with key_members() naming `members`, before its cista_members()."""
+    key = f"    static constexpr auto key_members() noexcept {{ return {members}; }}\n"
+    declared = record.replace(TERM_CISTA, key + TERM_CISTA)
+    assert declared != record
+    return declared
+
+
+def test_a_record_may_name_the_fields_its_key_reads(tmp_path: Path) -> None:
+    root, database = library(tmp_path)
+    identified = with_identity("urd::Members<&data::index> {}")
+    (root / "include/lib/term_data.hpp").write_text(with_key_members(identified, "urd::Members<&data::objects> {}"))
+    assert not [each for each in check(root, database)["S1"] if "term_data" in each.path]
+
+
+def test_a_key_member_does_not_identify_its_record(tmp_path: Path) -> None:
+    root, database = library(tmp_path)
+    (root / "include/lib/term_data.hpp").write_text(with_key_members(TERM_DATA, "urd::Members<&data::objects> {}"))
+    found = [each.rule for each in check(root, database)["S1"] if "term_data" in each.path]
+    assert found == [
+        "data<Term> key_members() names ['objects'], not some of the fields ['objects'] that do not identify it"
+    ]
+
+
 def test_a_record_names_its_cista_members_through_urd(tmp_path: Path) -> None:
     root, database = library(tmp_path)
     by_hand = (

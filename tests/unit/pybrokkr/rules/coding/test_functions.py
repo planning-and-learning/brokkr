@@ -44,8 +44,8 @@ namespace lib {
 // A family of names, one per type: each beside a sibling
 int successors_deterministic(DeterministicTag tag, const Node& node);
 int successors_nondeterministic(NondeterministicTag tag, const Node& node);
-int intern_action_binding(Repository& repository, const ActionBinding& binding);
-int intern(Repository& repository, const State& state);
+int insert_action_binding(Repository& repository, const ActionBinding& binding);
+int insert(Repository& repository, const State& state);
 int find_node(Repository& repository, NodeView node);
 int find_state(Repository& repository, const State& state);
 int expand(const Node& node, Evaluator& evaluator, Generator& generator);
@@ -63,11 +63,11 @@ CLEAN = """#pragma once
 #include "types.hpp"
 namespace lib {
 int successors(DeterministicTag tag, const Node& node);
-int intern(Repository& repository, const ActionBinding& binding);
+int insert(Repository& repository, const ActionBinding& binding);
 int find(Repository& repository, NodeView node);
 // The receiver first, then the data, then the other collaborators in order
 int extend(Evaluator& evaluator, const Node& node, Generator& generator, Repository& repository);
-int expand(Generator& generator, const Node& node, RepositoryPtr repository, Evaluator& evaluator, bool intern = true);
+int expand(Generator& generator, const Node& node, RepositoryPtr repository, Evaluator& evaluator, bool insert = true);
 int ground_ground(int ground);  // no type of a parameter is named
 int set_cost(Cost cost);  // a suffix that names a type, but no sibling: the name of what it sets
 int make_cost(Cost cost);  // a sibling of another stem
@@ -110,7 +110,7 @@ def test_suffixes_misordered_collaborators_and_late_outputs_and_callbacks_are_fi
     assert functions_of(found["C1.1"]) == {
         "successors_deterministic",
         "successors_nondeterministic",
-        "intern_action_binding",
+        "insert_action_binding",
         "find_node",
         "find_state",
     }

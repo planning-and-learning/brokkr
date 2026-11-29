@@ -160,7 +160,9 @@ The goal differs, and with it the design:
    </figure>
 
 A repository reads a record by its index (``operator[]``, unchecked, and ``at``, checked), and inserts and finds a
-record from its builder or its ``urd::data<T>``.
+record from its builder or its ``urd::data<T>``. A builder is found by its identity (its identifying fields and the
+fields its key reads, nothing stored) and inserted; where its record is stored already, either gives the builder the
+stored record's other fields and its key (a state's derived atoms), and a new record's builder its key.
 
 .. note::
 
@@ -224,6 +226,11 @@ record from its builder or its ``urd::data<T>``.
   #. ``identifying_members()``, only where the record stores more than identifies it: the members that make it what it
      is (``urd::Members<&data::<member>...>``, or its index where a registered record is its index). A record that
      declares none is identified by all its fields;
+  #. ``key_members()``, only where its ``key()`` reads a field that does not identify it: those fields
+     (``urd::Members<&data::<member>...>``), which a lookup by identity writes beside the identifying ones, so that the
+     key's parts select the container the record is looked up in (a row's ``relation``, whose values alone identify it).
+     urd checks that the identifying and the key members hold every part of the key but the last
+     (``urd::LookedUpByFields``);
   #. ``cista_members()``: ``urd::cista_members_of<data>()``, the index and the fields in their order;
   #. ``key()``, where it has an index: its whole key, ``urd::key_t<T>``, the one way urd reads it: the fields that
      select the container it lies in, if any, then its index (an atom's ``urd::key<Atom>(index)``, a row's
@@ -433,15 +440,15 @@ record from its builder or its ``urd::data<T>``.
   .. rule:: S3.2
 
   :ruleid:`S3.2` :judgment:`judgment`
-  **What interns is named** ``intern``, **and a function's parameters come in one order: both as**
-  :rule:`C1` **and** :rule:`C2` **state them.**
+  **What stores a record unless it is present is named** ``insert``, **and a function's parameters come in one order:
+  both as** :rule:`C1` **and** :rule:`C2` **state them.**
 
   :Name: ``schema-call-shape``
 
   The names of functions and the order of their parameters hold for every function, not only a record's, and are
-  maintained with the coding rules: :rule:`C1` (``intern``, no ``register_<what>`` or ``intern_<type>``) and
-  :rule:`C2` (the receiver first, then the data, the other collaborators, the defaulted options, an output, a
-  callback), with the checks :rule:`C1.1`, :rule:`C2.1` and :rule:`C2.2`.
+  maintained with the coding rules: :rule:`C1` (``insert``, no ``register_<what>``, ``intern_<type>`` or
+  ``insert_<type>``) and :rule:`C2` (the receiver first, then the data, the other collaborators, the defaulted options,
+  an output, a callback), with the checks :rule:`C1.1`, :rule:`C2.1` and :rule:`C2.2`.
 
 - .. rule:: schema-record-binding
   .. rule:: S4

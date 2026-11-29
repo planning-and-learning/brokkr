@@ -24,7 +24,10 @@ import clang.cindex as ci
 from pybrokkr.rules.coding.fallbacks import flags_of, index, resource_dir
 from pybrokkr.rules.layout.files import Finding, tracked
 
-METHODS = ["fields", "identifying_members", "cista_members"]
+METHODS = ["fields", "identifying_members", "key_members", "cista_members"]
+# The lists a record declares only where it needs them: identifying_members() where some of its fields identify it,
+# key_members() where its key() reads a field that does not identify it.
+OPTIONAL = {"identifying_members", "key_members"}
 # The kinds of a specialization's children that are its template arguments and parameters, not its members.
 ARGUMENTS = {
     ci.CursorKind.TEMPLATE_TYPE_PARAMETER,
@@ -344,7 +347,10 @@ def form(cursor: ci.Cursor) -> str:
 
 
 def list_findings(methods: list[ci.Cursor], names: list[str], *, indexed: bool) -> list[str]:
-    """What S1 does not allow of the member lists: fields(), identifying_members() and cista_members() of `names`."""
+    """What S1 does not allow of the member lists of `names`.
+
+    The lists are fields(), identifying_members(), key_members() and cista_members().
+    """
     found: list[str] = []
     bodies = {each.spelling: words(each) for each in methods}
     if "fields" in bodies:
@@ -363,6 +369,12 @@ def list_findings(methods: list[ci.Cursor], names: list[str], *, indexed: bool) 
             )
         elif not named or not set(named) <= set(members):
             found.append(f"identifying_members() names {named}, not some of the members {members}")
+    if "key_members" in bodies:
+        # The fields its key() reads that do not identify it (a row's relation): some of its fields, none identifying.
+        named = members_named(bodies["key_members"])
+        identifying = members_named(bodies["identifying_members"]) if "identifying_members" in bodies else names
+        if not named or not set(named) <= set(names) or set(named) & set(identifying):
+            found.append(f"key_members() names {named}, not some of the fields {names} that do not identify it")
     stored = ["index", *names] if indexed else names
     if "cista_members" in bodies and "cista_members_of <" not in " ".join(bodies["cista_members"]):
         named = members_named(bodies["cista_members"])
@@ -381,6 +393,7 @@ BLOCKS = [
     "a special member",
     "fields()",
     "identifying_members()",
+    "key_members()",
     "cista_members()",
 ]
 
@@ -460,12 +473,11 @@ def record_findings(cursor: ci.Cursor) -> tuple[Record, list[str]]:
         methods = methods[:-1]
     elif indexed:
         say.append("has an index but no key(), its last member, returning its urd::key<...>")
-    # identifying_members() is declared only where it is a real subset of the fields (list_findings).
-    if [each.spelling for each in methods] not in (
-        METHODS,
-        [each for each in METHODS if each != "identifying_members"],
-    ):
-        say.append(f"has the functions {[each.spelling for each in methods]}, not {METHODS}")
+    # identifying_members() is declared only where it is a real subset of the fields, key_members() only where the key
+    # reads a field that does not identify the record (list_findings).
+    spellings = [each.spelling for each in methods]
+    if spellings != [each for each in METHODS if each not in OPTIONAL or each in spellings]:
+        say.append(f"has the functions {spellings}, not {METHODS} (the optional ones where needed)")
     say.extend(list_findings(methods, names, indexed=indexed))
     parameters = tuple(
         each.spelling

@@ -175,16 +175,16 @@ collaborators are the successor generator, the state repository and the axiom ev
      Python binds each free function also as a method of its receiver's class.
 
      - An operation on one object's data belongs to the service that does it: ``state_repository.find(state)``,
-       ``state_repository.intern(transition)``, ``axiom_evaluator.extend(state)``,
+       ``state_repository.insert(transition)``, ``axiom_evaluator.extend(state)``,
        ``successor_generator.applicable(state)``, ``state_repository.initial_node(axiom_evaluator)``; one with no
        service is its data's (``successor.node()``).
      - An operation on a whole successor is the service's too, over one generic concept of the successors of every
        environment, so that the services know no environment: ``state_repository.find(successor)``,
        ``axiom_evaluator.extend(successor)``, ``successor_generator.applicable(successor)``,
-       ``state_repository.intern(successor)`` (tyr's ``GeneratedSuccessor``; a deterministic successor has one state).
+       ``state_repository.insert(successor)`` (tyr's ``GeneratedSuccessor``; a deterministic successor has one state).
      - What varies by environment lives in the environment's directory: tyr's ``Environment<E, Kind>``, made from the
        successor generator, the state repository and the axiom evaluator (its constructor checks that the task fits),
-       has the generation, ``successors(node, intern = true)``, ``for_each_successor(node, visit)`` and
+       has the generation, ``successors(node, insert = true)``, ``for_each_successor(node, visit)`` and
        ``successor(node, transition)``, so that the services, which know no environment, declare none.
      - **A class that bundles services has only the operations that are its own** (the environment's, generation);
        it never forwards an operation of a service it holds (no ``environment.find(successor)``): a successor-wide step
@@ -192,9 +192,10 @@ collaborators are the successor generator, the state repository and the axiom ev
   #. **No forwarders.** A function that only passes a member through does not exist; a name that means the same in
      every kind is the exception (``num_variables``).
   #. **Names.** No ``get_`` (:rule:`S3.1`). A noun for what it returns (``successors``, ``successor``,
-     ``initial_node``), a verb for what it does to its receiver (``find``, ``extend``, ``applicable``, ``intern``,
-     ``require``). One name for every environment and kind, overloaded, with no suffix per type: what interns is
-     ``intern``, never ``register_<what>`` or ``intern_<type>``, as the type is its argument's.
+     ``initial_node``), a verb for what it does to its receiver (``find``, ``extend``, ``applicable``, ``insert``,
+     ``require``). One name for every environment and kind, overloaded, with no suffix per type: what stores a
+     record unless it is present is ``insert``, never ``register_<what>``, ``intern_<type>`` or ``insert_<type>``, as
+     the type is its argument's.
 
   Whether a function only does what urd does, where an operation belongs and what a name says are what the code is
   meant to do; a reviewer checks them. A suffix per type is decided (:rule:`C1.1`).
@@ -213,7 +214,7 @@ collaborators are the successor generator, the state repository and the axiom ev
   ``DeterministicTag`` is ``deterministic``); a template parameter of the function or of its class is no class name.
   Its family is a function of the same scope, declared in a header of the repository the header sees, named
   ``<stem>`` or ``<stem>_<other>`` with ``<other>`` a type of its own parameters. Both are findings:
-  ``intern_action_binding(..., ActionBinding)`` beside ``intern``, ``find_node(..., NodeView)`` beside
+  ``insert_action_binding(..., ActionBinding)`` beside ``insert``, ``find_node(..., NodeView)`` beside
   ``find_state(..., State)``. A name that ends in a type's name without a family is no finding (``set_cost(Cost)``,
   which names what it sets): the check reports a suffix only where the overloads it stands for are there.
 
@@ -246,9 +247,9 @@ collaborators are the successor generator, the state repository and the axiom ev
   #. **Template arguments**: what selects the variant first (``successors<DeterministicTag>``), the deduced ones after.
   #. **A function without a receiver or data, and a constructor**, order only their collaborators (3).
 
-  Examples: ``environment.successors(node, intern = true)``, ``environment.for_each_successor(node, visit)``,
+  Examples: ``environment.successors(node, insert = true)``, ``environment.for_each_successor(node, visit)``,
   ``environment.successor(node, transition)``, ``state_repository.find(successor)``,
-  ``state_repository.intern(successor)``, ``state_repository.initial_node(axiom_evaluator)``, and the constructor
+  ``state_repository.insert(successor)``, ``state_repository.initial_node(axiom_evaluator)``, and the constructor
   ``Environment<E, Kind>(successor_generator, state_repository, axiom_evaluator)``. Python takes the same order under the same parameter names as C++.
 
   Which object is a function's receiver and which its data is what the function is meant to do; a reviewer checks
