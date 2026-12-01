@@ -35,14 +35,15 @@ Instantiation
 
   :Name: ``template-hidden-definitions``
 
-  Put the definitions in ``detail/<name>_impl.hpp``, include
-  it only from the instantiating sources (and under ``<PROJECT>_HEADER_INSTANTIATION``), and instantiate in the
-  library. Users then only link. Headers that the definitions need include the declarations as ``<name>_decl.hpp``,
-  and only the public ``<name>.hpp`` adds the definitions under ``<PROJECT>_HEADER_INSTANTIATION``, so that build mode
-  has no include cycle. Build it once after moving definitions. An ``extern template`` declaration of a class
-  instantiates the class definition in every includer, so long extern lists or externs over heavy classes cost more
-  than they save. Compile a shared library with ``-fno-semantic-interposition`` (GCC): otherwise calls between its own
-  exported functions go through the PLT and are not inlined, so small hot functions moved out of headers become calls.
+  Put the definitions in ``<name>_impl.hpp`` next to ``<name>.hpp`` (the suffix, not a directory, marks it as no
+  header to include), include it only from the instantiating sources (and under ``<PROJECT>_HEADER_INSTANTIATION``),
+  and instantiate in the library. Users then only link. Headers that the definitions need include the declarations
+  as ``<name>_decl.hpp``, and only the public ``<name>.hpp`` adds the definitions under
+  ``<PROJECT>_HEADER_INSTANTIATION``, so that build mode has no include cycle. Build it once after moving definitions.
+  An ``extern template`` declaration of a class instantiates the class definition in every includer, so long extern
+  lists or externs over heavy classes cost more than they save. Compile a shared library with
+  ``-fno-semantic-interposition`` (GCC): otherwise calls between its own exported functions go through the PLT and are
+  not inlined, so small hot functions moved out of headers become calls.
 
 - .. rule:: template-opt-in-extern-lists
   .. rule:: T3
@@ -54,8 +55,8 @@ Instantiation
 
   Put ``extern template`` declarations for widely
   shared instantiations (such as the symbol storage of every symbol type) in a separate
-  ``detail/<name>_instantiations.hpp`` that only the TUs doing that work include, e.g. parsers and translators that
-  intern every type. Including such a list everywhere costs every light TU the class instantiations.
+  ``<name>_instantiations.hpp`` next to ``<name>.hpp`` that only the TUs doing that work include, e.g. parsers and
+  translators that intern every type. Including such a list everywhere costs every light TU the class instantiations.
   Keep the list in the main header instead when nearly every includer does the work: in tyr, removing it from the
   repository headers made 60 TUs heavier and one lighter. Decide by measuring both, in the full build: a standalone
   probe of the same command can show a gain the build does not. Extern lists pay off for classes whose member bodies
@@ -209,7 +210,7 @@ Instantiation
   When the write path of a widely included storage
   template (insertion, serialization) needs a dependency its read path does not, keep the class and the read API
   (``at``, ``operator[]``, ``size``, iteration, views) in ``<name>.hpp`` and define the whole write API (``insert*``,
-  ``create*``, ``complete_miss*``, ``append*``, ``serialize``) in ``detail/<name>_impl.hpp``. Split along this
+  ``create*``, ``complete_miss*``, ``append*``, ``serialize``) in ``<name>_impl.hpp``. Split along this
   boundary, not along the individual functions that need the dependency, and only when the measured difference is
   large. The class comment names the impl header. Sources with the explicit instantiation lists include the impl,
   ``<PROJECT>_HEADER_INSTANTIATION`` builds include it in the ``#else`` branch of the extern list, and code that
