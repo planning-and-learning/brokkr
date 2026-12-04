@@ -222,15 +222,14 @@ stored record's other fields and its key (a state's derived atoms), and a new re
   #. ``fields()``, which names each field once, under its member's name: ``urd::Fields<urd::field<"<member>",
      &data::<member>>...>``. A field also says what the record promises of it, by the tags a Store promises them: a
      list the record holds as a set is ``urd::field<"<member>", &data::<member>, urd::sorted, urd::unique>``, and the
-     library canonicalizes it so before it interns the record, with no list of such members elsewhere;
+     library canonicalizes it so before it interns the record, with no list of such members elsewhere. A field its
+     ``key()`` reads that does not identify the record is ``urd::field<"<member>", &data::<member>, urd::key_part>``,
+     which a lookup by identity writes beside the identifying fields, so that the key's parts select the container the
+     record is looked up in (a row's ``relation``, whose values alone identify it); urd checks that the identifying
+     fields and the key parts hold every part of the key but the last (``urd::LookedUpByFields``);
   #. ``identifying_members()``, only where the record stores more than identifies it: the members that make it what it
      is (``urd::Members<&data::<member>...>``, or its index where a registered record is its index). A record that
      declares none is identified by all its fields;
-  #. ``key_members()``, only where its ``key()`` reads a field that does not identify it: those fields
-     (``urd::Members<&data::<member>...>``), which a lookup by identity writes beside the identifying ones, so that the
-     key's parts select the container the record is looked up in (a row's ``relation``, whose values alone identify it).
-     urd checks that the identifying and the key members hold every part of the key but the last
-     (``urd::LookedUpByFields``);
   #. ``cista_members()``: ``urd::cista_members_of<data>()``, the index and the fields in their order;
   #. ``key()``, where it has an index: its whole key, ``urd::key_t<T>``, the one way urd reads it: the fields that
      select the container it lies in, if any, then its index (an atom's ``urd::key<Atom>(index)``, a row's

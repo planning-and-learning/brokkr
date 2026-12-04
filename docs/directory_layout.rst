@@ -44,6 +44,7 @@ further ``<component>/`` directories, to any depth; ``...`` stands for the same 
    │           ├── <name>.hpp
    │           ├── <name>_decl.hpp
    │           ├── <name>_concepts.hpp
+   │           ├── <name>_detail.hpp
    │           ├── <name>_impl.hpp
    │           ├── <name>_instantiations.hpp
    │           └── <component>/
@@ -162,9 +163,11 @@ Repository root
    * - ``include/<lib>/``
      - The public headers, one directory per component (``include/tyr/planning/``). Headers follow the
        :doc:`include_rules`: declarations in ``declarations.hpp`` and ``<name>_decl.hpp``, constraints in
-       ``<name>_concepts.hpp``, definitions instantiated by the library in ``<name>_impl.hpp`` and opt-in extern
-       lists in ``<name>_instantiations.hpp``, each next to its ``<name>.hpp`` (no ``detail/`` directory: the suffix
-       names the role).
+       ``<name>_concepts.hpp``, the machinery behind a header's public names (its ``detail`` namespace) in
+       ``<name>_detail.hpp``, definitions instantiated by the library in ``<name>_impl.hpp`` and opt-in extern lists in
+       ``<name>_instantiations.hpp``, each next to its ``<name>.hpp`` (no ``detail/`` directory: the suffix names the
+       role). Only the library's own headers include a ``<name>_detail.hpp``; its users name what ``<name>.hpp``
+       declares.
    * - ``src/``
      - The library's sources, mirroring ``include/<lib>/`` (``src/planning/`` for ``include/tyr/planning/``); headers used
        by the sources only stay here.

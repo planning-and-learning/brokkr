@@ -32,6 +32,7 @@ template<std::size_t N> struct fixed_string {
 };
 struct sorted {};
 struct unique {};
+struct key_part {};
 template<fixed_string Name, auto Member, typename... Properties> struct field {};
 template<typename... Fs> struct Fields {};
 template<typename... Fs> constexpr auto members_of(Fields<Fs...>) noexcept { return 0; }
@@ -559,10 +560,9 @@ def test_a_record_identified_by_all_its_fields_names_none(tmp_path: Path, member
     ]
 
 
-def with_key_members(record: str, members: str) -> str:
-    """`record` with key_members() naming `members`, before its cista_members()."""
-    key = f"    static constexpr auto key_members() noexcept {{ return {members}; }}\n"
-    declared = record.replace(TERM_CISTA, key + TERM_CISTA)
+def with_key_part(record: str) -> str:
+    """`record` with its field objects promising urd::key_part."""
+    declared = record.replace('urd::field<"objects", &data::objects>', 'urd::field<"objects", &data::objects, urd::key_part>')
     assert declared != record
     return declared
 
@@ -570,17 +570,15 @@ def with_key_members(record: str, members: str) -> str:
 def test_a_record_may_name_the_fields_its_key_reads(tmp_path: Path) -> None:
     root, database = library(tmp_path)
     identified = with_identity("urd::Members<&data::index> {}")
-    (root / "include/lib/term_data.hpp").write_text(with_key_members(identified, "urd::Members<&data::objects> {}"))
+    (root / "include/lib/term_data.hpp").write_text(with_key_part(identified))
     assert not [each for each in check(root, database)["S1"] if "term_data" in each.path]
 
 
-def test_a_key_member_does_not_identify_its_record(tmp_path: Path) -> None:
+def test_a_key_part_does_not_identify_its_record(tmp_path: Path) -> None:
     root, database = library(tmp_path)
-    (root / "include/lib/term_data.hpp").write_text(with_key_members(TERM_DATA, "urd::Members<&data::objects> {}"))
+    (root / "include/lib/term_data.hpp").write_text(with_key_part(TERM_DATA))
     found = [each.rule for each in check(root, database)["S1"] if "term_data" in each.path]
-    assert found == [
-        "data<Term> key_members() names ['objects'], not some of the fields ['objects'] that do not identify it"
-    ]
+    assert found == ["data<Term> fields() promises urd::key_part of ['objects'], which identify it"]
 
 
 def test_a_record_names_its_cista_members_through_urd(tmp_path: Path) -> None:
