@@ -133,8 +133,8 @@ The goal differs, and with it the design:
        <text x="190" y="450" text-anchor="middle" font-style="italic" font-size="12">«builder»</text>
        <text x="190" y="468" text-anchor="middle" font-weight="700">builder&lt;Atom, C&gt;</text>
        <text x="30" y="500">+ index : key&lt;Atom&gt;</text>
-       <text x="30" y="520" font-size="12">+ predicate : built_t&lt;index&lt;Predicate&gt;, C&gt;</text>
-       <text x="30" y="540" font-size="12">+ terms : built_t&lt;flat_vector&lt;index&lt;Term&gt;&gt;, C&gt;</text>
+       <text x="30" y="520" font-size="12">+ predicate : child&lt;Predicate, C&gt;</text>
+       <text x="30" y="540" font-size="12">+ terms : vector&lt;child&lt;Term, C&gt;&gt;</text>
        <text x="30" y="570">+ fields()</text>
        <text x="409" y="277" text-anchor="middle" font-size="12">context</text>
        <text x="851" y="277" text-anchor="middle" font-size="12">context</text>
@@ -154,7 +154,7 @@ The goal differs, and with it the design:
    </svg>
    <figcaption>The record <code>Atom</code> in UML. The Store keeps each record once and hands out its index; a view
    holds an index and the Store (its context) and inherits the field getters of its mixin. The builder has the record's
-   fields, each in its built form (S2), and only mutates; builders are pooled in a Store of slots, so building allocates
+   fields, each as its counterpart (S2), and only mutates; builders are pooled in a Store of slots, so building allocates
    nothing once the slots have grown. A borrowed view reads a builder, or a record not in the Store, with the same
    mixin.</figcaption>
    </figure>
@@ -276,8 +276,8 @@ stored record's other fields and its key (a state's derived atoms), and a new re
   .. rule:: S2
 
   :ruleid:`S2` :decidable:`decidable`
-  **A record's builder is** ``urd::builder<T, C>``, **with the record's index and fields, each in its built form, and
-  functions that change it.**
+  **A record's builder is** ``urd::builder<T, C>``, **with the record's index and fields, each as its counterpart, and
+  functions that change it; a builder-only kind has a builder and no record.**
 
   :Name: ``schema-record-builder``
   :Check: ``python -m pybrokkr.rules S2`` (with the compile database of a configured build)
@@ -287,12 +287,22 @@ stored record's other fields and its key (a state's derived atoms), and a new re
   Each specialization has, in this order:
 
   #. ``urd::key<T> index;``, where its record has one;
-  #. for each field of ``data<T>``, in its order and under its name, ``urd::built_t<M, Context> <field>;``, where ``M``
-     is the field's type in the record and ``Context`` the repository that holds ``M``'s records (``C`` for the
-     record's own). ``built_t`` gives the built form: a key becomes a child (``urd::child``: the key, or a handle
-     that owns a builder or a record not interned yet), a ``urd::data<T>`` its builder, urd's flat containers std's
-     (a ``flat_vector`` a ``std::vector``), anything else stays as it is; a library gives a member a built form of
-     its own by ``urd::built_form`` (below);
+  #. for each field of ``data<T>``, in its order and under its name, its counterpart, written out: a key
+     ``urd::index<U>`` (a key of several parts: its last part ``U``) becomes ``urd::child<U, Context>`` (the key, or a
+     handle that owns a builder or a record not interned yet), an ``urd::index_variant<L>``
+     ``urd::child_variant<L, Context>``, a value held in place (``urd::data<U>`` of a kind whose record has no index
+     and that has a builder) ``urd::builder<U, Context>`` (a plain value, with no builder, stays as it is), a key of a
+     label (a kind for which ``urd::resolution<urd::index<U>>`` is specialized: it names no stored record) itself, urd's flat containers std's (a ``flat_vector`` a ``std::vector``, a
+     ``flat_optional`` a ``std::optional``) of counterparts, anything else stays as it is, or is a type the record's
+     field is assigned from (``operator=(const X&)``, as a state's bits are from their dense set). ``Context`` is the repository that holds ``U``'s records (``C`` for the
+     record's own); the library's aliases are read through, an alias inside the builder is not (below). A field whose
+     record type a trait or a template parameter's member computes (``typename choice_of<T, E>::type``,
+     ``typename F::template Operand<T>``) is not compared by the check: which type it is depends on the trait's
+     specializations or the parameter, and the compiler rejects a builder field that does not take it where
+     the builder is assigned (``urd::assign``);
+  #. where it keeps something for its repository that is no field of its record (a successor state's parent and its
+     changes from it, by which the repository stores it as a difference), those fields of its own, after its record's:
+     ``fields()`` does not name them, so they are neither interned nor bound;
   #. ``fields()``, as its record's, by member pointers of the builder, and ``identifying_members()`` where its record
      declares it;
   #. public member functions that change it, none ``const`` and none ``static``: a builder is read through its view
@@ -302,8 +312,9 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      (S4).
 
   A builder declares nothing else: no base, constructor, alias, variable, friend, nor a member that refers to its
-  context. Its fields have no default member initializer: each starts at its type's default (a child holds its key,
-  the none key, a builder held in place is default-made, a value is value-initialized), and anything else is written
+  context. Its fields have no default member initializer but ``{}``: each starts at its type's default (a child holds
+  its key, the none key, a builder held in place is default-made, a value is value-initialized: a scalar is given
+  ``{}``, so no field is left indeterminate), and anything else is written
   by whoever checks the builder out. A builder whose child owns a record is move-only; ``urd::clone`` copies it deeply.
   A child's handle is never null: a child holds its key until it is given a builder, drawn from a repository's pool
   (``urd::builder_of(child, pool)``, or ``builder_of(child, make)``), or a record of its own; a builder is not moved
@@ -318,8 +329,8 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      struct builder<lib::formalism::Atom<lib::LiftedTag, F>, C>
      {
          urd::key<lib::formalism::Atom<lib::LiftedTag, F>> index;
-         urd::built_t<urd::index<lib::formalism::Predicate<F>>, C> predicate;
-         urd::built_t<urd::flat_vector<urd::index<lib::formalism::Term>>, C> terms;
+         urd::child<lib::formalism::Predicate<F>, C> predicate;
+         std::vector<urd::child<lib::formalism::Term, C>> terms;
 
          static constexpr auto fields() noexcept
          {
@@ -334,13 +345,9 @@ stored record's other fields and its key (a state's derived atoms), and a new re
 
   .. note::
 
-     **A built form of the library's own.** A field whose form in a builder is not its own type (a packed form, a list
-     a builder keeps sorted) gets that form by a specialization ``urd::built_form<M, C>`` beside the type, so that the
-     builder's field is still written ``built_t``. It gives ``type``, the form, and ``assign(value, into)``, where the
-     form can be made from the record's member alone: written into the builder's own value, in place, so that nothing
-     is allocated once its buffers have grown. A form whose order needs the context takes a stateful
-     ``urd::order_by``, given to its Store as ``std::set`` takes its comparison: a relation's rows, kept sorted and
-     unique by their values, which only the repository can read.
+     **A builder-only kind.** A kind whose tag declares ``using storage = urd::builder_only;`` (a plan, a successor) is
+     never interned: it has a builder and no ``urd::data<T>``, and no index. Its builder holds children
+     (``urd::child<U, C>``) and std containers of them, never a key or a flat container, and is otherwise as above.
 
   .. note::
 
@@ -454,8 +461,8 @@ stored record's other fields and its key (a state's derived atoms), and a new re
 
   :ruleid:`S4` :decidable:`decidable`
   **A record is bound in Python by** ``urd::python::bind_index<T>(m)`` **where it holds its index,**
-  ``urd::python::bind_data<T>(m)``, ``urd::python::bind_builder<T, C>(m)`` **for its builder and**
-  ``urd::python::bind_view<View>(m)`` **for each of its views, one class each, and by nothing else.**
+  ``urd::python::bind_data<T>(m)``, ``urd::python::bind_builder<T, C>(m)`` **for its builder and its builder's view,
+  and** ``urd::python::bind_view<View>(m)`` **for each of its other views, one class each, and by nothing else.**
 
   :Name: ``schema-record-binding``
   :Check: ``python -m pybrokkr.rules S4`` (with the compile database of a configured build)
@@ -478,13 +485,15 @@ stored record's other fields and its key (a state's derived atoms), and a new re
          its name, comparison by the identifying members, ``str`` and ``repr``
      * - ``<Name>``
        - ``bind_view``, the view: each ``<field>()``, comparison and hashing by its identity, ``str`` and
-         ``repr``, ``context()``, ``index()``, and the entries of ``functions()``. A view that borrows, owns or shares
-         its record is ``<Name>Borrowed``, ``<Name>Owned``, ``<Name>Shared``; a builder's view has ``Builder`` before
-         these (``AtomBuilderBorrowed``)
+         ``repr``, ``context()``, ``index()``, and the entries of ``functions()``. ``<Name>`` reads a stored record
+         (``urd::index_view``), ``<Name>DataView`` a ``urd::data<T>`` held elsewhere (a field of another record),
+         ``<Name>BuilderView`` a builder; one that owns or shares what it reads has ``Owned`` or ``Shared`` before
+         these (``OwnedAtomBuilderView``)
      * - ``<Name>Builder``
        - ``bind_builder``, ``urd::builder<T, C>``: an ``__init__`` that takes each field by its name, every one
          optional, ``set_<field>(value)`` for each field, the entries of its ``functions()`` (S2), and
-         ``view(context)``. A repository interns a builder with its children (``Repository.insert(builder)``)
+         ``view(context)``, its ``<Name>BuilderView``, bound with it. A repository interns a builder with its children
+         (``Repository.insert(builder)``)
 
   What a view offers in Python is decided where the view is, by ``fields()`` and ``functions()``, never by a ``.def``
   in a binding. A function that takes more than the view (options, a context) is an algorithm over it, bound with
@@ -495,7 +504,7 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      // python/src/pylib/formalism/atom.cpp
      urd::python::bind_index<lib::formalism::Atom>(m);
      urd::python::bind_data<lib::formalism::Atom>(m);
-     urd::python::bind_builder<lib::formalism::Atom, lib::Repository>(m);  // set_predicate, set_terms, clear, view
+     urd::python::bind_builder<lib::formalism::Atom, lib::Repository>(m);  // set_predicate, set_terms, clear, view; AtomBuilderView
      urd::python::bind_view<lib::formalism::AtomView>(m);  // predicate, terms and functions(): is_ground
 
   .. note::
@@ -541,50 +550,34 @@ not being trivially copyable, it deletes its copy (S1), and Python reads its fie
   .. rule:: S5
 
   :ruleid:`S5` :decidable:`decidable`
-  **A type that declares** ``fields()`` **and** ``identifying_members()`` **is a** ``urd::data<T>``
-  **specialization, or a key.**
+  **A value, a type that declares** ``fields()`` **and** ``identifying_members()`` **and is no record, is a plain
+  struct.**
 
   :Name: ``schema-value``
   :Check: ``python -m pybrokkr.rules S5`` (with the compile database of a configured build)
 
-  Every type with a static ``fields()`` and ``identifying_members()`` is a record (S1 to S4) or a key of the library's
-  own (one ``urd::resolution`` reads, S3). A type with ``fields()`` alone is printable, not a value; a record, which
-  all its fields identify, need not name them (S1). A class with
-  behaviour (private state, member functions) declares no ``fields()`` and is written by a ``fmt::formatter`` of its
-  own. A plain value, the bounds of an interval:
+  A record is stored (S1 to S4); what is not stored is a value, written as a plain struct, never a ``urd::data<T>``:
+  its data members public, each named by ``fields()``, in order, and ``identifying_members()`` saying which compare
+  it. A record's field may be a value, and a key of the library's own (one ``urd::resolution`` reads) is one. A type
+  with ``fields()`` alone is printable, not a value. A class with behaviour (private state, member functions) declares
+  no ``fields()`` and is written by a ``fmt::formatter`` of its own. A plain value, the bounds of an interval:
 
   .. code-block:: cpp
 
-     // include/lib/formalism/declarations.hpp
+     // include/lib/formalism/bounds.hpp
      namespace lib::formalism
      {
      struct Bounds
      {
-         static constexpr std::string_view name = "Bounds";
-     };
-     }
-
-     template<>
-     struct urd::data<lib::formalism::Bounds>
-     {
          std::int64_t lower;
          std::int64_t upper;
 
-         data() = default;
-         data(std::int64_t lower_, std::int64_t upper_) : lower(lower_), upper(upper_) {}
+         static constexpr std::string_view name = "Bounds";
 
-         static constexpr bool copyable() noexcept
-         {
-             static_assert(std::is_trivially_copyable_v<data>, "a copyable record is trivially copyable");
-             return true;
-         }
-
-         static constexpr auto fields() noexcept { return urd::Fields<urd::field<"lower", &data::lower>, urd::field<"upper", &data::upper>> {}; }
-         static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+         static constexpr auto fields() noexcept { return urd::Fields<urd::field<"lower", &Bounds::lower>, urd::field<"upper", &Bounds::upper>> {}; }
+         static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
      };
-
-     // python/src/pylib/formalism/bounds.cpp
-     urd::python::bind_data<lib::formalism::Bounds>(m);  // BoundsData
+     }
 
 Status
 ------

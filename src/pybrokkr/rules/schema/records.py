@@ -96,17 +96,32 @@ class Record:
 
 
 @dataclass(frozen=True)
+class Alias:
+    """A library's alias at namespace scope.
+
+    Its template parameters, the type it names as written (normalized) and the namespace it is declared in, where the
+    names it uses are looked up.
+    """
+
+    parameters: tuple[str, ...]
+    named: str
+    scope: str = ""
+
+
+@dataclass(frozen=True)
 class Builder:
     """A specialization of urd::builder: its tag, its template header without its context, its fields, where it is."""
 
     qualified: str
     header: str
     fields: tuple[str, ...]
-    # The record field type each field is built from (the M of its urd::built_t<M, Context>; "" where it is none)
-    built: tuple[str, ...]
+    # Each field's type as written (normalized), checked against the counterpart of its record's field (S2)
+    types: tuple[str, ...]
     indexed: bool
     file: str
     line: int
+    # The name of its context parameter (C), which its children are read through
+    context: str = ""
 
 
 def tag_of(spelling: str, template: str) -> str:
@@ -371,10 +386,14 @@ def list_findings(methods: list[ci.Cursor], names: list[str], *, indexed: bool) 
             found.append(f"identifying_members() names {named}, not some of the members {members}")
     if "fields" in bodies:
         # The fields its key() reads that do not identify it (a row's relation) promise urd::key_part: none identifying.
-        parts = re.findall(r'field < "(\w+)" , & data :: \w+ (?:, [\w: ]+ )*, (?:urd :: )?key_part\b', " ".join(bodies["fields"]))
+        parts = re.findall(
+            r'field < "(\w+)" , & data :: \w+ (?:, [\w: ]+ )*, (?:urd :: )?key_part\b', " ".join(bodies["fields"])
+        )
         identifying = members_named(bodies["identifying_members"]) if "identifying_members" in bodies else names
         if set(parts) & set(identifying):
-            found.append(f"fields() promises urd::key_part of {sorted(set(parts) & set(identifying))}, which identify it")
+            found.append(
+                f"fields() promises urd::key_part of {sorted(set(parts) & set(identifying))}, which identify it"
+            )
     stored = ["index", *names] if indexed else names
     if "cista_members" in bodies and "cista_members_of <" not in " ".join(bodies["cista_members"]):
         named = members_named(bodies["cista_members"])
@@ -1138,7 +1157,7 @@ BINDERS = ("bind_index", "bind_data", "bind_view", "bind_builder")
 # urd's folds over the binders, each naming a record's tag as its first argument: what each binds of it.
 FOLDS = {
     "bind_record": ("bind_index", "bind_data", "bind_builder", "bind_view"),
-    "bind_record_views": ("bind_view",),
+    "bind_data_views": ("bind_view",),
 }
 # A tracked file that may bind: it names one of these
 BINDS = (*BINDERS, *FOLDS, "class_<")
@@ -1769,47 +1788,67 @@ def classes(cursor: ci.Cursor) -> Iterator[ci.Cursor]:
 
 
 def value_of(cursor: ci.Cursor) -> tuple[str, list[str]] | None:
-    """The type `cursor` defines that should be a record and is not: its name with its namespaces, and the finding (S5).
+    """The value `cursor` defines, and what of it S5 does not allow.
 
-    A struct or class template, no urd::data specialization, with a static fields() and identifying_members(); None
-    where `cursor` defines none. One with fields() alone is printable (urd's formatter writes it), no value.
+    Its name with its namespaces; None where it defines none.
+
+    A value is a struct or class template, no urd::data specialization, with a static fields() and
+    identifying_members(); one with fields() alone is printable (urd's formatter writes it), no value. It is a plain
+    struct: its data members public, each named by fields(), in order.
     """
     if cursor.kind not in VALUE_KINDS or not cursor.is_definition():
         return None
-    declared = {each.spelling for each in cursor.get_children() if each.kind == ci.CursorKind.CXX_METHOD}
-    if not {"fields", "identifying_members"} <= declared:
+    methods = [each for each in cursor.get_children() if each.kind == ci.CursorKind.CXX_METHOD]
+    if not {"fields", "identifying_members"} <= {each.spelling for each in methods}:
         return None
-    return qualified(cursor), [
-        "is no urd::data<T>: a type that declares fields() and identifying_members() is a record"
+    members = [each for each in cursor.get_children() if each.kind == ci.CursorKind.FIELD_DECL]
+    names = [each.spelling for each in members]
+    say = [
+        f"has the data member {each.spelling} {each.access_specifier.name.lower()}: a value is a plain struct"
+        for each in members
+        if each.access_specifier != ci.AccessSpecifier.PUBLIC
     ]
+    listed = re.findall(
+        r'field < "(\w+)" ,', " ".join(words(next(each for each in methods if each.spelling == "fields")))
+    )
+    if listed != names:
+        say.append(f"fields() names {listed}, not its data members {names}")
+    return qualified(cursor), say
 
 
 @dataclass(frozen=True)
 class Defined:
     """What a file that defines records, mixins or values holds, and what of it S1, S3 and S5 do not allow.
 
-    A value is (its name with its namespaces, file, line); a free function a functions() lists is (its key_of, the
+    A free function a functions() lists is (its key_of, the
     findings of free_findings).
     """
 
     records: list[Record] = field(default_factory=list[Record])
     mixins: list[Mixin] = field(default_factory=list[Mixin])
     record_found: list[Finding] = field(default_factory=list[Finding])
-    values: list[tuple[str, str, int]] = field(default_factory=list[tuple[str, str, int]])
     free: list[tuple[tuple[str, str, int, int], list[str]]] = field(
         default_factory=list[tuple[tuple[str, str, int, int], list[str]]]
     )
+    value_found: list[Finding] = field(default_factory=list[Finding])
     builders: list[Builder] = field(default_factory=list[Builder])
     builder_found: list[Finding] = field(default_factory=list[Finding])
-    # The types a urd::resolution specialization reads (as what they name: keys), by their names with namespaces
-    keys: list[str] = field(default_factory=list[str])
+    # The aliases of the library's own headers the file reads, by name (None where two say different things), and the
+    # tags among them that declare using storage = urd::builder_only;
+    aliases: dict[str, Alias | None] = field(default_factory=dict[str, "Alias | None"])
+    builder_only: set[str] = field(default_factory=set[str])
+    # The kinds whose keys are labels: urd::resolution<urd::index<U>> is specialized for them (in any library), so a key
+    # of one names no stored record and reads as the library says
+    labels: set[str] = field(default_factory=set[str])
+    # The names of the classes of the library's own files the file reads: an alias of one of their names is ambiguous
+    # once namespaces are dropped
+    classes: set[str] = field(default_factory=set[str])
+    # The types each class of those files is assigned from (operator=), as written there with the namespace they are
+    # written in (expanded once every alias is known)
+    assigns: dict[str, set[tuple[str, str]]] = field(default_factory=dict[str, set[tuple[str, str]]])
     # The tags a urd::key_of specialization keys by several parts (a row: its relation, then its number), by their
     # names with namespaces, and where
     several: list[tuple[str, str, int]] = field(default_factory=list[tuple[str, str, int]])
-
-
-# A builder's field in the built form of its record's field.
-BUILT = "urd::built_t<"
 
 
 def declared_static(method: ci.Cursor) -> bool:
@@ -1829,40 +1868,40 @@ def declared_const(method: ci.Cursor) -> bool:
 
 
 def initialized(member: ci.Cursor) -> bool:
-    """Whether the data member `member` has a default member initializer: an = or { after its name, as written."""
+    """Whether the data member `member` has a default member initializer other than ``{}``, as written.
+
+    An = or { after its name; ``{}`` value-initializes it, which is its type's default.
+    """
     tokens = words(member)
     return any(
-        word == member.spelling and position + 1 < len(tokens) and tokens[position + 1] in {"=", "{"}
+        word == member.spelling
+        and position + 1 < len(tokens)
+        and tokens[position + 1] in {"=", "{"}
+        and tokens[position + 1 : position + 3] != ["{", "}"]
         for position, word in enumerate(tokens)
     )
 
 
 def builder_field_findings(fields: list[ci.Cursor]) -> tuple[list[str], list[str], bool, list[str]]:
-    """A builder's fields (S2): names, types built from, whether indexed, and what of them S2 does not allow.
+    """A builder's fields (S2): names, types as written, whether indexed, and what of them S2 does not allow by itself.
 
-    The type each is built from is its urd::built_t's record field type ("" where it is none).
+    Whether each type is the counterpart of its record's field is pair_builders'.
     """
     say: list[str] = []
     indexed = any(each.spelling == "index" for each in fields)
     if indexed and (fields[0].spelling != "index" or not written_type(fields[0]).startswith("urd::key<")):
         say.append("has an index that is not its first member, urd::key<T> index")
     names: list[str] = []
-    built: list[str] = []
+    types: list[str] = []
     for each in fields:
         if initialized(each):
-            starts = "a builder's fields start at their type's default"
+            starts = "a builder's fields start at their type's default ({})"
             say.append(f"has the field {each.spelling} with a default member initializer: {starts}")
         if each.spelling == "index":
             continue
         names.append(each.spelling)
-        written = written_type(each)
-        if written.startswith(BUILT) and written.endswith(">"):
-            built.append(argument_of(written, 0))
-        else:
-            built.append("")
-            expected = "urd::built_t<its record's field, context>"
-            say.append(f"has the field {each.spelling} of type {written}, not {expected}")
-    return names, built, indexed, say
+        types.append(written_type(each))
+    return names, types, indexed, say
 
 
 def listed_members(functions: list[ci.Cursor]) -> set[str]:
@@ -1907,10 +1946,11 @@ def builder_method_findings(methods: list[ci.Cursor], names: list[str], *, index
 def builder_findings(cursor: ci.Cursor, file: str) -> tuple[Builder, list[str]]:
     """The builder `cursor` defines, and what of it S2 allows not, by itself (its record's fields are pair_builders').
 
-    A builder has its index where its record has one, first; its fields, each ``urd::built_t<M, Context>`` of its
-    record's field M; ``fields()`` and ``identifying_members()``; and public member functions that change it, none
-    const or static, each listed in its ``functions()`` (bind_builder binds what it lists): a read is its view's (its
-    mixin's), as a record's is. A private one is a helper of its own.
+    A builder has its index where its record has one, first; its fields, each the counterpart of its record's field
+    (pair_builders), then any fields of its own that fields() does not name (what it keeps for its repository);
+    ``fields()`` and ``identifying_members()``; and public member functions that change it, none const or static, each
+    listed in its ``functions()`` (bind_builder binds what it lists): a read is its view's (its mixin's), as a
+    record's is. A private one is a helper of its own.
     """
     spelling = normalized(cursor.displayname or cursor.type.spelling)
     qualified = qualified_of(spelling, "builder")
@@ -1924,15 +1964,177 @@ def builder_findings(cursor: ci.Cursor, file: str) -> tuple[Builder, list[str]]:
     methods = [each for each in members if each.kind in {ci.CursorKind.CXX_METHOD, ci.CursorKind.FUNCTION_TEMPLATE}]
     others = [each for each in members if each not in fields and each not in methods and each not in bases]
     say.extend(f"declares {each.kind.name.lower()} {each.spelling}" for each in others)
-    names, built, indexed, field_say = builder_field_findings(fields)
+    names, types, indexed, field_say = builder_field_findings(fields)
     say.extend(field_say)
+    # Its own fields, after its record's: what it keeps for its repository (a successor's parent), no field of its
+    # record, so neither fields() nor the pairing with its record names them.
+    listed = {
+        name
+        for each in methods
+        if each.spelling == "fields"
+        for name in re.findall(r'field < "(\w+)" ,', " ".join(words(each)))
+    }
+    while names and names[-1] not in listed:
+        names.pop()
+        types.pop()
     say.extend(builder_method_findings(methods, names, indexed=indexed))
     header = header_of(cursor, without=context)
-    return Builder(qualified, header, tuple(names), tuple(built), indexed, file, cursor.location.line), say
+    return Builder(qualified, header, tuple(names), tuple(types), indexed, file, cursor.location.line, context), say
 
 
-def pair_builders(builders: list[Builder], records: list[Record]) -> list[Finding]:
-    """What S2 does not allow of each builder against its record: the record's fields, each built from its type."""
+def bare(text: str) -> str:
+    """A type as written (normalized) without its namespaces: ``vector<child<Term,C>>``, as S2 compares types."""
+    return re.sub(r"(?:\b\w+)?::(?=\w)", "", text)
+
+
+def arguments(text: str) -> tuple[str, list[str]]:
+    """The name and the top-level template arguments of the type ``Name<…>`` `text`.
+
+    The whole text and none where it is no such type (``typename trait<T>::type``).
+    """
+    match = re.fullmatch(r"([\w:]+)<(.*)>", text)
+    if match is None:
+        return text, []
+    name, inner = match.groups()
+    depth, start = 0, 0
+    found: list[str] = []
+    for position, char in enumerate(inner):
+        depth += {"<": 1, ">": -1}.get(char, 0)
+        if depth < 0:
+            return text, []
+        if depth == 0 and char == ",":
+            found.append(inner[start:position])
+            start = position + 1
+    if depth != 0:
+        return text, []
+    found.append(inner[start:])
+    return name, found
+
+
+def resolved(name: str, scope: str, aliases: dict[str, Alias | None], classes: set[str]) -> str | None:
+    """What the qualified name `name`, written in the namespace `scope`, names.
+
+    It is looked up from `scope` outwards, as C++ looks up a name; none where it names none of the library's aliases and
+    classes.
+    """
+    parts = scope.split("::") if scope else []
+    for depth in range(len(parts), -1, -1):
+        candidate = "::".join([*parts[:depth], name])
+        if candidate in aliases or candidate in classes:
+            return candidate
+    return None
+
+
+def expanded(text: str, aliases: dict[str, Alias | None], classes: set[str], scope: str = "", depth: int = 0) -> str:
+    """The type `text` (normalized), written in the namespace `scope`, with the library's aliases expanded.
+
+    The aliases (`aliases`, by their qualified names) are replaced by what they name, throughout, and its classes named
+    with their namespaces; a name none of them is kept as written.
+    """
+    name, given = arguments(text)
+    given = [expanded(each, aliases, classes, scope, depth + 1) for each in given]
+    found = resolved(name, scope, aliases, classes)
+    alias = aliases.get(found) if found is not None else None
+    if alias is not None and len(alias.parameters) == len(given) and depth < 16:  # noqa: PLR2004 (aliases of aliases, bounded)
+        named = alias.named
+        for parameter, argument in zip(alias.parameters, given, strict=True):
+            named = re.sub(rf"(?<![\w:]){re.escape(parameter)}\b", lambda _match, argument=argument: argument, named)
+        return expanded(named, aliases, classes, alias.scope, depth + 1)
+    name = found if found is not None else name
+    return f"{name}<{','.join(given)}>" if given else name
+
+
+# urd's flat containers and the std containers a builder holds for them.
+FLAT = {"flat_vector": "vector", "flat_optional": "optional", "flat_pair": "pair", "flat_variant": "variant"}
+# The counterparts that are read through a context: their last argument is it.
+READ_THROUGH = {"child", "child_variant", "builder"}
+
+
+def counterpart(  # noqa: PLR0911 (one return per form)
+    stored: str, values: frozenset[str] | None = None, labels: frozenset[str] | None = None
+) -> str:
+    """The builder field that holds the record field of the bare, expanded type `stored`.
+
+    A key its child (a key of several parts the child of its last part's kind), an index variant a child variant, a
+    value held in place (a data<U> of a kind in `values`: its record has no index) its builder, urd's flat containers
+    std's, std's containers of counterparts element by element, anything else itself.
+    A key of a label (a kind in `labels`) names no stored record: it stays itself.
+    What is read through a context is so through any (`*`): a child may live in another repository than its holder.
+    """
+    values = values or frozenset()
+    labels = labels or frozenset()
+    name, given = arguments(stored)
+    if name in {"index", "key"} and given and arguments(given[-1])[0] in labels:
+        return stored
+    if name in {"index", "key"} and given:
+        return f"child<{given[-1]},*>"
+    if name == "index_variant" and len(given) == 1:
+        return f"child_variant<{given[0]},*>"
+    if name == "data" and len(given) == 1 and arguments(given[0])[0] in values:
+        return f"builder<{given[0]},*>"
+    if name in FLAT and given:
+        return f"{FLAT[name]}<{','.join(counterpart(each, values, labels) for each in given)}>"
+    if name in {"vector", "optional", "pair", "variant"} and given:
+        return f"{name}<{','.join(counterpart(each, values, labels) for each in given)}>"
+    return stored
+
+
+def any_context(text: str) -> str:
+    """The bare type `text` with the context each child, child variant and builder is read through written `*`."""
+    name, given = arguments(text)
+    given = [any_context(each) for each in given]
+    if name in READ_THROUGH and len(given) == 2:  # noqa: PLR2004 (a kind and its context)
+        given[-1] = "*"
+    return f"{name}<{','.join(given)}>" if given else name
+
+
+# A type a trait computes (``typename choice_of<T, E>::type``): which one it is, only the compiler knows.
+TRAIT = re.compile(r"\btypename|::template\b|::type\b")
+
+
+def labeled(text: str) -> str:
+    """`text` with each single-part key written index<U> as key<U> (urd's index is the key of one part)."""
+    return re.sub(r"\bindex<", "key<", text)
+
+
+# What a builder of a builder-only kind may not hold: a key or a flat container (its children are builders).
+PLAIN_KEY = re.compile(r"\b(?:index|key|index_variant|flat_vector)<")
+
+
+@dataclass(frozen=True)
+class Declarations:
+    """What the library's own headers declare that S2 reads.
+
+    Its aliases and classes by their qualified names, its builder-only tags, the types each class is assigned from
+    (bare), and the kinds whose keys are labels.
+    """
+
+    aliases: dict[str, Alias | None]
+    builder_only: set[str]
+    classes: set[str]
+    assigned: dict[str, set[str]]
+    labels: frozenset[str] = frozenset()
+
+
+# What a builder of a kind with no record is told
+NOT_BUILDER_ONLY = "its tag does not declare using storage = urd::builder_only;"
+BUILDER_ONLY_HOLDS = "a builder-only kind's builder holds children and std containers, no key or flat container"
+
+
+def pair_builders(builders: list[Builder], records: list[Record], declared: Declarations) -> list[Finding]:
+    """What S2 does not allow of each builder against its record: the record's fields, each held as its counterpart.
+
+    A builder of a builder-only kind (its tag declares ``using storage = urd::builder_only;``) has no record and no
+    index, and holds no key or flat container: its children are builders. A field of a record whose type is assigned
+    from another (``operator=(const X&)``) may be held as that one in the builder.
+    """
+    aliases, classes = declared.aliases, declared.classes
+    # The values held in place: the kinds whose records have no index, by their bare names
+    # (those with a builder of their own: a plain value, with none, is held as it is)
+    built_kinds = {arguments(bare(each.qualified))[0] for each in builders}
+    values = frozenset(
+        kind for each in records if not each.indexed and (kind := arguments(bare(each.qualified))[0]) in built_kinds
+    )
     found: list[Finding] = []
     for built in builders:
         where = f"{built.file}:{built.line}"
@@ -1940,10 +2142,21 @@ def pair_builders(builders: list[Builder], records: list[Record]) -> list[Findin
             (each for each in records if each.qualified == built.qualified and each.header == built.header), None
         )
         if record is None:
-            found.append(
-                Finding(
-                    where, f"builder<{built.qualified}> has no record data<{built.qualified}> of its template header"
+            if base_name(built.qualified) not in declared.builder_only:
+                header = f"data<{built.qualified}> of its template header"
+                found.append(
+                    Finding(where, f"builder<{built.qualified}> has no record {header}, and {NOT_BUILDER_ONLY}")
                 )
+                continue
+            if built.indexed:
+                found.append(Finding(where, f"builder<{built.qualified}> has an index: its kind is builder-only"))
+            found.extend(
+                Finding(
+                    where,
+                    f"builder<{built.qualified}> has the field {name} of type {written}: {BUILDER_ONLY_HOLDS}",
+                )
+                for name, written in zip(built.fields, built.types, strict=True)
+                if PLAIN_KEY.search(bare(expanded(written, aliases, classes)))
             )
             continue
         if list(built.fields) != list(record.fields):
@@ -1957,22 +2170,136 @@ def pair_builders(builders: list[Builder], records: list[Record]) -> list[Findin
         if built.indexed != record.indexed:
             which = "has an index, its record none" if built.indexed else "has no index, its record has one"
             found.append(Finding(where, f"builder<{built.qualified}> {which}"))
-        for name, made, stored in zip(built.fields, built.built, record.types, strict=True):
-            if made and made != stored:
+        for name, written, stored in zip(built.fields, built.types, record.types, strict=True):
+            stored_type = expanded(stored, aliases, classes)
+            if TRAIT.search(stored_type) or TRAIT.search(expanded(written, aliases, classes)):
+                continue  # computed by a trait's specializations: the compiler compares it (urd::assign)
+            expected = labeled(any_context(counterpart(bare(stored_type), values, declared.labels)))
+            held = labeled(any_context(bare(expanded(written, aliases, classes))))
+            if held != expected and held not in declared.assigned.get(stored_type, set()) | declared.assigned.get(
+                stored_type.split("<", 1)[0], set()
+            ):
+                what = f"the field {name} of type {written}, not {expected}"
                 found.append(
-                    Finding(where, f"builder<{built.qualified}> builds {name} from {made}, not its record's {stored}")
+                    Finding(where, f"builder<{built.qualified}> has {what}: the counterpart of its record's {stored}")
                 )
     return found
 
 
-def file_findings(repository: Path, file: str, data: Database) -> Defined:
-    """The records, mixins, values and listed free functions `file` defines; what of them S1 and S5 do not allow."""
+ALIAS_PARAMETERS = {
+    ci.CursorKind.TEMPLATE_TYPE_PARAMETER,
+    ci.CursorKind.TEMPLATE_NON_TYPE_PARAMETER,
+    ci.CursorKind.TEMPLATE_TEMPLATE_PARAMETER,
+}
+TAG_KINDS = {ci.CursorKind.STRUCT_DECL, ci.CursorKind.CLASS_DECL, ci.CursorKind.CLASS_TEMPLATE}
+
+
+def alias_of(declaration: ci.Cursor, scope: str, parameters: tuple[str, ...] = ()) -> Alias | None:
+    """The alias `using Name = Type;` (`declaration`, its TYPE_ALIAS_DECL) names.
+
+    Over the template `parameters` of the alias template it is the pattern of, declared in the namespace `scope`; none
+    where it is written otherwise.
+    """
+    tokens = words(declaration)
+    if "=" not in tokens:
+        return None
+    named = tokens[tokens.index("=") + 1 :]
+    named = named[:-1] if named and named[-1] == ";" else named
+    return Alias(parameters, normalized(" ".join(named)), scope)
+
+
+@functools.cache
+def own_file(root: Path, name: str, own: frozenset[str]) -> bool:
+    """Whether the file `name` is one of the library's own (`own`, relative to `root`)."""
+    return relative_to(root, name) in own
+
+
+def library_declarations(cursor: ci.Cursor, own: frozenset[str], root: Path, defined: Defined, scope: str = "") -> None:
+    """Adds to `defined` the aliases, classes and builder-only tags `cursor` declares in the library's own files.
+
+    `cursor` is a unit or a namespace (`scope`); `own` the library's files (paths relative to `root`); each is added by
+    its qualified name.
+    """
+    for child in cursor.get_children():
+        if child.location.file is None or not own_file(root, child.location.file.name, own):
+            continue
+        name = f"{scope}::{child.spelling}" if scope else child.spelling
+        if child.kind == ci.CursorKind.NAMESPACE:
+            library_declarations(child, own, root, defined, name)
+        elif child.kind == ci.CursorKind.TYPE_ALIAS_TEMPLATE_DECL:
+            parameters = tuple(each.spelling for each in child.get_children() if each.kind in ALIAS_PARAMETERS)
+            for each in child.get_children():
+                if each.kind == ci.CursorKind.TYPE_ALIAS_DECL and (alias := alias_of(each, scope, parameters)):
+                    add_alias(defined, name, alias)
+        elif child.kind == ci.CursorKind.TYPE_ALIAS_DECL and (alias := alias_of(child, scope)) is not None:
+            add_alias(defined, name, alias)
+        elif child.kind in TAG_KINDS and child.is_definition():
+            class_declarations(child, name, scope, defined)
+
+
+def class_declarations(cursor: ci.Cursor, name: str, scope: str, defined: Defined) -> None:
+    """Adds to `defined` the class `cursor` (named `name`, in the namespace `scope`) defines.
+
+    What it is assigned from (operator=(const X&): a builder may hold X for a record field of this type), and whether
+    it is a builder-only tag.
+    """
+    defined.classes.add(name)
+    for method in cursor.get_children():
+        if method.kind == ci.CursorKind.CXX_METHOD and method.spelling == "operator=":
+            for argument in method.get_arguments():
+                taken = re.sub(r"\bconst\b|&", "", " ".join(words(argument)[:-1]) or argument.type.spelling)
+                defined.assigns.setdefault(name, set()).add(expanded_later(normalized(taken), scope))
+    storage = [
+        each
+        for each in cursor.get_children()
+        if each.kind == ci.CursorKind.TYPE_ALIAS_DECL and each.spelling == "storage"
+    ]
+    if any("builder_only" in words(each) for each in storage):
+        defined.builder_only.add(name)
+
+
+def label_kinds(cursor: ci.Cursor, labels: set[str]) -> None:
+    """Adds to `labels` the kind of each urd::resolution<urd::index<U>> specialization `cursor` declares.
+
+    `cursor` is a unit or a namespace, its declarations in any file; each kind is U's name without its namespaces and
+    arguments.
+    """
+    for child in cursor.get_children():
+        if child.kind == ci.CursorKind.NAMESPACE:
+            label_kinds(child, labels)
+        elif child.spelling == "resolution" and (
+            found := re.match(r"resolution<\s*(?:::)?urd::index<\s*(?:::)?([\w:]+)", child.displayname or "")
+        ):
+            labels.add(found.group(1).rsplit("::", 1)[-1])
+
+
+def expanded_later(text: str, scope: str) -> tuple[str, str]:
+    """A type written in the namespace `scope`, to expand once every alias is known."""
+    return (text, scope)
+
+
+def add_alias(defined: Defined, name: str, alias: Alias) -> None:
+    """Records `alias` under `name` in `defined`; a name two aliases give different types names none."""
+    if name in defined.aliases and defined.aliases[name] != alias:
+        defined.aliases[name] = None
+    else:
+        defined.aliases[name] = alias
+
+
+def file_findings(repository: Path, file: str, data: Database, own: frozenset[str] | None = None) -> Defined:
+    """The records, mixins, values and listed free functions `file` defines.
+
+    With what of them S1 and S5 do not allow, and the aliases and builder-only tags of the library's own files (`own`)
+    it reads.
+    """
     path = (repository / file).resolve()
     unit, error = data.unit(path)
     defined = Defined()
     if unit is None:
         defined.record_found.append(Finding(file, f"does not parse: {error}"))
         return defined
+    library_declarations(unit.cursor, own or frozenset(), repository.resolve(), defined)
+    label_kinds(unit.cursor, defined.labels)
     seen: set[tuple[str, str, int, int]] = set()
     for cursor in top_level(unit.cursor, path):
         for function in listed_in(cursor):
@@ -1999,9 +2326,7 @@ def file_findings(repository: Path, file: str, data: Database) -> Defined:
         elif in_urd(cursor, "view_mixin"):
             defined.mixins.append(mixin_of(cursor, file))
         elif in_urd(cursor, "resolution"):
-            defined.keys.append(
-                base_name(qualified_of(normalized(cursor.displayname or cursor.type.spelling), "resolution"))
-            )
+            pass
         elif in_urd(cursor, "key_of"):
             defined.several.extend(keys_of_several_parts(cursor, file))
         elif in_urd(cursor, "builder"):
@@ -2028,10 +2353,11 @@ def keys_of_several_parts(cursor: ci.Cursor, file: str) -> list[tuple[str, str, 
 
 
 def values_in(cursor: ci.Cursor, file: str, defined: Defined) -> None:
-    """Adds to `defined` the types `cursor` and the classes nested in it define that S5 asks to be records."""
+    """Adds to `defined` the values `cursor` and the classes nested in it define, and what of them S5 does not allow."""
     for each in classes(cursor):
-        if value_of(each) is not None:
-            defined.values.append((qualified(each), file, each.location.line))
+        if (value := value_of(each)) is not None:
+            name, say = value
+            defined.value_found.extend(Finding(f"{file}:{each.location.line}", f"value {name} {what}") for what in say)
 
 
 def base_name(name: str) -> str:
@@ -2193,7 +2519,10 @@ def record_binding_findings(record: Record, tags: dict[str, set[Tag]], *, plain:
         say.append(f"{record.tag} holds its index, not bound with urd::python::bind_index")
     if not any(binds_qualified(record, tag) for tag in tags.get("bind_data", set())):
         say.append(f"{record.tag} is not bound with urd::python::bind_data")
-    elif not plain and not any(binds_qualified(record, tag) for tag in tags.get("bind_view", set())):
+    # bind_builder binds its builder's view too
+    elif not plain and not any(
+        binds_qualified(record, tag) for tag in tags.get("bind_view", set()) | tags.get("bind_builder", set())
+    ):
         say.append(f"{record.tag} has no view bound with urd::python::bind_view")
     return say
 
@@ -2289,7 +2618,8 @@ def check(repository: Path, compile_commands: Path, jobs: int | None = None) -> 
     # skip: what it binds is not known.
     with ProcessPoolExecutor(max_workers=jobs) as pool:
         read = list(pool.map(binding_read, repeat(repository), sources, repeat(data)))
-        defined = list(pool.map(file_findings, repeat(repository), defining, repeat(data)))
+        own = frozenset(files)
+        defined = list(pool.map(file_findings, repeat(repository), defining, repeat(data), repeat(own)))
     tags: dict[str, set[Tag]] = {binder: set() for binder in BINDERS}
     for each in read:
         for binder, more in each.tags.items():
@@ -2298,8 +2628,11 @@ def check(repository: Path, compile_commands: Path, jobs: int | None = None) -> 
     mixins: list[Mixin] = []
     found: dict[str, list[Finding]] = {"S1": [], "S3": [], "S4": [], "S5": [], "S2": []}
     builders: list[Builder] = []
-    keys: set[str] = set()
-    values: dict[str, tuple[str, int]] = {}
+    aliases: dict[str, Alias | None] = {}
+    builder_only: set[str] = set()
+    labels: set[str] = set()
+    classes: set[str] = set()
+    assigns: dict[str, set[tuple[str, str]]] = {}
     free: dict[tuple[str, str, int, int], list[str]] = {}
     several: list[tuple[str, str, int]] = []
     for each in defined:
@@ -2307,11 +2640,16 @@ def check(repository: Path, compile_commands: Path, jobs: int | None = None) -> 
         records.extend(each.records)
         mixins.extend(each.mixins)
         found["S1"].extend(each.record_found)
-        keys.update(each.keys)
-        values.update({name: (file, line) for name, file, line in each.values})
         free.update(each.free)
         builders.extend(each.builders)
         found["S2"].extend(each.builder_found)
+        builder_only |= each.builder_only
+        labels |= each.labels
+        classes |= each.classes
+        for name, taken in each.assigns.items():
+            assigns.setdefault(name, set()).update(taken)
+        for name, alias in each.aliases.items():
+            aliases[name] = alias if aliases.get(name, alias) == alias else None
     found["S1"].extend(unindexed_findings(several, records))
     # A record's mixins: those of its tag (with its namespaces) and its template header (one specialization of a tag per
     # shape of its parameters, e.g. data<Concept<F, Tag>> for each concept Tag satisfies, has the mixin of the same
@@ -2325,16 +2663,15 @@ def check(repository: Path, compile_commands: Path, jobs: int | None = None) -> 
     # A library binds its records and values where it has bindings of its own (python/src)
     bindings = any(each.startswith("python/src/") for each in sources)
     pair_findings(found, records, mixins, tags if bindings else None)
-    # A type with fields() and identifying_members() is a record (S5), or a key: one urd::resolution reads as what it
-    # names, as urd::index is.
-    record = "a type that declares fields() and identifying_members() is a record"
-    found["S5"].extend(
-        Finding(f"{file}:{line}", f"value {name} is no urd::data<T>: {record}, or a key urd::resolution reads")
-        for name, (file, line) in values.items()
-        if base_name(name) not in keys
-    )
+    found["S5"].extend(finding for each in defined for finding in each.value_found)
     binding_findings(found, read, records)
-    found["S2"].extend(pair_builders(builders, records))
+    assigned = {
+        name: {bare(expanded(text, aliases, classes, scope)) for text, scope in taken}
+        for name, taken in assigns.items()
+    }
+    found["S2"].extend(
+        pair_builders(builders, records, Declarations(aliases, builder_only, classes, assigned, frozenset(labels)))
+    )
     if bindings:
         found["S4"].extend(builder_binding_findings(builders, records, tags["bind_builder"]))
     return found

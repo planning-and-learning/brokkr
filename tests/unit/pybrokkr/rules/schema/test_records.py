@@ -13,7 +13,16 @@ pytest.importorskip("clang.cindex")
 if shutil.which("clang++") is None:
     pytest.skip("needs clang++ for clang's own headers", allow_module_level=True)
 
-from pybrokkr.rules.schema.records import Record, binds, check, forwarding
+from pybrokkr.rules.schema.records import (
+    TRAIT,
+    Record,
+    binds,
+    check,
+    counterpart,
+    forwarding,
+    labeled,
+    record_binding_findings,
+)
 
 # Just enough of urd for the headers below to parse.
 URD = """#pragma once
@@ -297,7 +306,8 @@ void bind_term() {
 template<typename T> void bind_any_view() { urd::python::bind_view<ViewOf<T>>(0); }
 """
 # Values (S5): Key follows it; Unbound is not bound; Nameless has no name; Inner, nested, declares fields() without
-# auto; Printable has a name and fields() but no identifying_members(): printable, no value.
+# auto and does not list one member; Hidden's member is private; Printable has a name and fields() but no
+# identifying_members(): printable, no value.
 VALUES = """#pragma once
 #include <string_view>
 #include <urd/elements/flat.hpp>
@@ -338,9 +348,17 @@ struct Outer {
     struct Inner {
         static constexpr std::string_view name = "Inner";
         int count;
+        int extra;
         static constexpr urd::Fields<urd::field<"count", &Inner::count>> fields() noexcept { return {}; }
         static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
     };
+};
+class Hidden {
+    int count;
+public:
+    static constexpr std::string_view name = "Hidden";
+    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &Hidden::count>> {}; }
+    static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
 };
 }
 // A key reads as what it names: a resolution of its own.
@@ -562,7 +580,9 @@ def test_a_record_identified_by_all_its_fields_names_none(tmp_path: Path, member
 
 def with_key_part(record: str) -> str:
     """`record` with its field objects promising urd::key_part."""
-    declared = record.replace('urd::field<"objects", &data::objects>', 'urd::field<"objects", &data::objects, urd::key_part>')
+    declared = record.replace(
+        'urd::field<"objects", &data::objects>', 'urd::field<"objects", &data::objects, urd::key_part>'
+    )
     assert declared != record
     return declared
 
@@ -848,16 +868,13 @@ def test_a_record_has_its_blocks_in_order(tmp_path: Path) -> None:
     assert "data<Shuffled> declares the index (index) after fields()" in found
 
 
-def test_a_value_is_a_record(tmp_path: Path) -> None:
+def test_a_value_is_a_plain_struct(tmp_path: Path) -> None:
     rules = {each.rule for each in check(*library(tmp_path))["S5"]}
-    record = (
-        "is no urd::data<T>: a type that declares fields() and identifying_members() is a record, or a key"
-        " urd::resolution reads"
-    )
-    assert f"value lib::Key {record}" in rules
-    assert f"value lib::Outer::Inner {record}" in rules  # nested, fields() without auto
+    assert not any("lib::Key " in rule or "RowKey" in rule for rule in rules), rules
+    # nested, fields() without auto
+    assert "value lib::Outer::Inner fields() names ['count'], not its data members ['count', 'extra']" in rules
+    assert "value lib::Hidden has the data member count private: a value is a plain struct" in rules
     assert not any("Printable" in rule for rule in rules)  # printable (name, fields()), no value
-    assert not any("RowKey" in rule for rule in rules)  # a key: urd::resolution reads it as what it names
     assert not any("bind_value" in rule for rule in rules)
 
 
@@ -1048,6 +1065,16 @@ def test_a_record_needs_a_bound_view(tmp_path: Path) -> None:
     assert not any(each.startswith(("Atom ", "Object ")) for each in found)
 
 
+def test_a_builder_binds_its_view() -> None:
+    # urd::python::bind_builder binds its builder's view: a record bound with its data and builder has a view.
+    record = Record("Network", [], 0)
+    bound = {"bind_data": {("Network", "", ())}, "bind_builder": {("Network", "", ())}}
+    assert record_binding_findings(record, bound) == []
+    assert record_binding_findings(record, {"bind_data": {("Network", "", ())}}) == [
+        "Network has no view bound with urd::python::bind_view"
+    ]
+
+
 def test_a_record_named_by_an_alias_is_bound_by_the_alias(tmp_path: Path) -> None:
     found = check(*library(tmp_path))["S4"]
     assert not any("Object is not bound" in each.rule for each in found)
@@ -1086,7 +1113,11 @@ BUILDER_PRELUDE = """#pragma once
 #include "lib/atom_data.hpp"
 namespace urd {
 template<typename T, typename C> struct builder;
-template<typename M, typename C> using built_t = M;
+template<typename T, typename C> struct child { std::uint32_t value; };
+struct builder_only {};
+}
+#include <vector>
+namespace urd {
 """
 
 
@@ -1104,8 +1135,8 @@ def test_a_builder_that_follows_s2_has_no_findings(tmp_path: Path) -> None:
     with_builder(
         root,
         """    urd::key<lib::Atom> index;
-    urd::built_t<urd::index<lib::Predicate>, C> predicate;
-    urd::built_t<urd::flat_vector<std::uint32_t>, C> objects;
+    urd::child<lib::Predicate, C> predicate;
+    std::vector<std::uint32_t> objects;
     void clear() {}
     static constexpr auto fields() noexcept
     { return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {}; }
@@ -1122,14 +1153,34 @@ private:
     assert not [each for each in check(root, database)["S2"] if "atom_builder" in each.path]
 
 
-@pytest.mark.parametrize("initializer", ["= 1", "{1}"])
+@pytest.mark.parametrize(("own", "found"), [("after", False), ("between", True)])
+def test_a_builder_keeps_fields_of_its_own_after_its_records(tmp_path: Path, own: str, found: bool) -> None:
+    # A field fields() does not name, after the record's (what it keeps for its repository), is its own; one between
+    # them is not.
+    parent = "    std::uint32_t parent;\n"
+    root, database = library(tmp_path)
+    with_builder(
+        root,
+        "    urd::key<lib::Atom> index;\n    urd::child<lib::Predicate, C> predicate;\n"
+        + (parent if own == "between" else "")
+        + "    std::vector<std::uint32_t> objects;\n"
+        + (parent if own == "after" else "")
+        + """    static constexpr auto fields() noexcept
+    {
+        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {};
+    }""",
+    )
+    assert bool([each for each in check(root, database)["S2"] if "atom_builder" in each.path]) == found
+
+
+@pytest.mark.parametrize("initializer", ["= 1", "{1}", "= {}"])
 def test_a_builder_field_with_a_default_member_initializer(tmp_path: Path, initializer: str) -> None:
     root, database = library(tmp_path)
     with_builder(
         root,
         f"""    urd::key<lib::Atom> index;
-    urd::built_t<urd::index<lib::Predicate>, C> predicate;
-    urd::built_t<std::uint32_t, C> objects {initializer};
+    urd::child<lib::Predicate, C> predicate;
+    std::uint32_t objects {initializer};
     static constexpr auto fields() noexcept
     {{
         return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {{}};
@@ -1137,8 +1188,24 @@ def test_a_builder_field_with_a_default_member_initializer(tmp_path: Path, initi
     )
     found = {each.rule for each in check(root, database)["S2"] if "atom_builder" in each.path}
     message = "builder<lib::Atom> has the field {} with a default member initializer: a builder's fields start at their"
-    assert f"{message.format('objects')} type's default" in found
-    assert f"{message.format('predicate')} type's default" not in found
+    assert f"{message.format('objects')} type's default ({{}})" in found
+    assert f"{message.format('predicate')} type's default ({{}})" not in found
+
+
+def test_a_builder_field_value_initialized(tmp_path: Path) -> None:
+    root, database = library(tmp_path)
+    with_builder(
+        root,
+        """    urd::key<lib::Atom> index;
+    urd::child<lib::Predicate, C> predicate;
+    std::uint32_t objects {};
+    static constexpr auto fields() noexcept
+    {
+        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {};
+    }""",
+    )
+    found = [each.rule for each in check(root, database)["S2"] if "atom_builder" in each.path]
+    assert not [each for each in found if "default member initializer" in each]
 
 
 def test_a_record_field_with_a_default_member_initializer_is_not_s2s(tmp_path: Path) -> None:
@@ -1160,7 +1227,7 @@ def test_a_builder_that_breaks_s2(tmp_path: Path) -> None:
         root,
         """    using Objects = urd::flat_vector<std::uint32_t>;
     urd::key<lib::Atom> index;
-    urd::built_t<urd::index<lib::Term>, C> predicate;
+    urd::child<lib::Term, C> predicate;
     urd::flat_vector<std::uint32_t> objects;
     bool empty() const { return true; }
     static int helper() { return 0; }
@@ -1173,13 +1240,68 @@ def test_a_builder_that_breaks_s2(tmp_path: Path) -> None:
     found = {each.rule for each in check(root, database)["S2"] if "atom_builder" in each.path}
     builder = "builder<lib::Atom>"
     assert f"{builder} declares type_alias_decl Objects" in found
-    assert any(each.startswith(f"{builder} has the field objects of type urd::flat_vector<") for each in found)
+    counterpart = "the counterpart of its record's"
+    objects = "urd::flat_vector<std::uint32_t>"
+    assert f"{builder} has the field objects of type {objects}, not vector<uint32_t>: {counterpart} {objects}" in found
     assert f"{builder} declares the const function empty: a read is its view's (its mixin's)" in found
     assert f"{builder} declares the static function helper" in found
     assert f"{builder} does not list its mutator reset in functions(): Python offers what it lists" in found
+    term = "urd::child<lib::Term,C>"
+    predicate = "urd::index<lib::Predicate>"
     assert (
-        f"{builder} builds predicate from urd::index<lib::Term>, not its record's urd::index<lib::Predicate>" in found
+        f"{builder} has the field predicate of type {term}, not child<Predicate,*>: {counterpart} {predicate}" in found
     )
+
+
+@pytest.mark.parametrize(
+    ("storage", "field", "found"),
+    [
+        ("urd::builder_only", "urd::child<lib::Atom, C> atom;", None),
+        ("urd::builder_only", "urd::index<lib::Atom> atom;", "has the field atom of type urd::index<lib::Atom>"),
+        ("int", "urd::child<lib::Atom, C> atom;", "has no record data<lib::Plan> of its template header"),
+    ],
+)
+def test_a_builder_only_kind_has_no_record(tmp_path: Path, storage: str, field: str, found: str | None) -> None:
+    root, database = library(tmp_path)
+    path = root / "include/lib/plan_builder.hpp"
+    path.write_text(
+        f"""{BUILDER_PRELUDE}}}
+namespace lib {{ struct Plan {{ using storage = {storage}; }}; }}
+namespace urd {{
+template<typename C> struct builder<lib::Plan, C> {{
+    {field}
+    static constexpr auto fields() noexcept {{ return urd::Fields<urd::field<"atom", &builder::atom>> {{}}; }}
+}};
+}}
+"""
+    )
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "-C", str(root), "add", "."], check=True)
+    rules = [each.rule for each in check(root, database)["S2"] if "plan_builder" in each.path]
+    assert any(found in each for each in rules) if found else not rules, rules
+
+
+@pytest.mark.parametrize(
+    ("stored", "held"),
+    [
+        ("index<Term>", "child<Term,*>"),
+        ("key<Action,Row<Action>>", "child<Row<Action>,*>"),
+        ("index_variant<mp_list<A,B>>", "child_variant<mp_list<A,B>,*>"),
+        ("data<Network>", "data<Network>"),
+        ("flat_vector<flat_optional<index<A>>>", "vector<optional<child<A,*>>>"),
+        ("uint32_t", "uint32_t"),
+    ],
+)
+def test_the_counterpart_of_a_record_field(stored: str, held: str) -> None:
+    assert counterpart(stored) == held
+
+
+def test_a_value_held_in_place_is_held_as_its_builder() -> None:
+    # A data<U> of a kind whose record has no index (a value) is built in place: its builder; any other stays as it is.
+    values = frozenset({"Fact"})
+    assert counterpart("flat_vector<data<Fact<Fluent>>>", values) == "vector<builder<Fact<Fluent>,*>>"
+    assert counterpart("data<Network>", values) == "data<Network>"
 
 
 def test_a_builder_not_bound_with_bind_builder_is_reported(tmp_path: Path) -> None:
@@ -1187,8 +1309,8 @@ def test_a_builder_not_bound_with_bind_builder_is_reported(tmp_path: Path) -> No
     with_builder(
         root,
         """    urd::key<lib::Atom> index;
-    urd::built_t<urd::index<lib::Predicate>, C> predicate;
-    urd::built_t<urd::flat_vector<std::uint32_t>, C> objects;
+    urd::child<lib::Predicate, C> predicate;
+    std::vector<std::uint32_t> objects;
     static constexpr auto fields() noexcept
     {
         return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {};
@@ -1202,3 +1324,28 @@ def test_a_value_with_no_children_has_no_view_of_its_own(tmp_path: Path) -> None
     found = check(*library(tmp_path))
     span = {each.rule for rule in ("S3", "S4") for each in found[rule] if "span_data" in each.path}
     assert not any("view" in each for each in span), span
+
+
+@pytest.mark.parametrize(
+    ("text", "computed"),
+    [
+        ("typename choice_of<T,E>::type", True),
+        ("urd::flat_vector<typename lib::of<T>::type>", True),
+        ("urd::index<lib::Typed>", False),
+    ],
+)
+def test_a_type_a_trait_computes_is_left_to_the_compiler(text: str, computed: bool) -> None:
+    assert bool(TRAIT.search(text)) == computed
+
+
+def test_a_label_key_stays_itself() -> None:
+    # A key of a label (urd::resolution<urd::index<U>> specialized: it names no stored record) is held as it is.
+    labels = frozenset({"Column"})
+    assert counterpart("flat_vector<index<Column>>", labels=labels) == "vector<index<Column>>"
+    assert labeled("vector<key<Column>>") == labeled(counterpart("flat_vector<index<Column>>", labels=labels))
+    assert counterpart("index<Atom>", labels=labels) == "child<Atom,*>"
+
+
+def test_a_member_type_of_a_template_parameter_is_left_to_the_compiler() -> None:
+    assert TRAIT.search("typenameF::templateOperand<ConceptTag>")
+    assert TRAIT.search("F::template Operand<T>")
