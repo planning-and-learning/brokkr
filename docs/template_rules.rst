@@ -309,6 +309,20 @@ Instantiation
   ends, before the specializations are declared (ill-formed; clang rejects it, GCC does not). An inline non-template
   function in a header costs the same: every includer instantiates what it calls, whether or not it calls it.
 
+  A generic library's recursion over a record's fields (urd writing a builder, comparing and hashing the handles that
+  hold one) is the same. Every repository context lists the kinds it keeps out of line (``urd::out_of_line<C>``,
+  beside the context's declaration): its kinds but those whose builders, or views of them, the library writes itself.
+  urd declares their writers, ``EqualTo`` and ``Hash`` for them, and one source of the library defines them
+  (``URD_OUT_OF_LINE``). Every source that writes or compares one of those builders sees the list: one that does not
+  compiles another definition of the same template. The defining source sees what every source using them sees: each
+  kind's builder and view mixin, and the formatters of their fields; a kind with a field that has no formatter raises
+  when written. It sees the definitions of every context's writers too, so it would instantiate those of the builders
+  below its own once more: each context's extern list (``URD_OUT_OF_LINE_EXTERN``, in ``declarations_instantiations.hpp``
+  next to the ``declarations.hpp`` holding its opt-in, :rule:`T3`) declares them instantiated elsewhere, and every
+  defining source includes the lists of the contexts whose builders it writes. A list includes the definitions of its
+  kinds' builders (the macros assert each is complete): one asked about while undefined is taken to be neither written
+  nor compared, for good.
+
 - .. rule:: template-name-by-contents
   .. rule:: T17
 
@@ -360,6 +374,28 @@ Instantiation
   there is one; one named only through another library's alias is that library's. A type formed only inside an
   expression (a template argument deduced in a call) is not read; a source that does not parse is a finding, and one
   libclang crashes on (clang 18 on runir's DL rule parser) is reported as not checked.
+
+- .. rule:: template-entry-points
+  .. rule:: T21
+
+  :ruleid:`T21` :measured:`measured`
+  **Cut the recursive interning over a repository with plain functions, defined in the repository's sources.**
+
+  :Name: ``template-entry-points``
+
+  Interning a builder instantiates the interning of every type below it, its children's at any depth. Every source
+  that interns into a repository compiles that recursion once more: the repository's sources, split over several
+  (:rule:`T5`) or not, and any other source that builds into it. Declare one plain function per type, the entry point,
+  in an opt-in header next to the repository's (``<name>_instantiations.hpp``, :rule:`T3`), and define it in the source
+  that instantiates its type; the recursion calls a child's entry point instead of instantiating its interning. Every
+  repository does so, whether or not it is split today. yggdrasil's ``YGG_FORMALISM_INTERNING_ENTRIES`` (``_IN`` for a
+  repository other than the formalism's) declares the entry points of a range of a builder storage's types,
+  ``YGG_FORMALISM_INTERNING_ENTRY_DEFINITIONS`` defines them, and its interning calls them where they are declared
+  (``InternsThroughEntry``, found by argument-dependent lookup). Plain functions, not ``extern template`` declarations:
+  declaring an explicit instantiation checks its constraints and forms its return type (142 to 180 MB in tyr's
+  ``repository_tasks.cpp`` for 111 types), declaring a function costs 8 MB. Every source that instantiates the
+  recursion over a repository includes the declarations: one that does not compiles another definition of the same
+  template (ill-formed, no diagnostic required).
 
 Process
 -------
@@ -439,6 +475,27 @@ Examples
        bidirectional graph uses ``serialize_as``
      - pyrunir ``graphs`` binding 4.65 GB to 3.88 GB and 40 s to 36 s, execution and ps bindings -0.18 to -0.28 GB, DL
        bindings about -0.12 GB; same JSON (new nested test passes with the old and new header)
+   * - :rule:`T21`
+     - tyr's formalism repository interning, split over six ``repository_*.cpp`` sources, through entry points
+       (``tyr/formalism/repository_instantiations.hpp``); clang, Release
+     - ``repository_tasks.cpp`` 75 s to 46 s and 2.23 GB to 1.61 GB, ``repository_actions_ground.cpp`` 2.11 GB to
+       1.59 GB, ``repository_datalog.cpp`` 1.48 GB to 1.28 GB; library CPU -3%; successor benchmark unchanged
+   * - :rule:`T21`, :rule:`T5`
+     - runir's DL constructor repository (split over four sources) through entry points; the grammar constructor
+       repository and the ps ext family's repository, each one source, split in two with entry points; clang, Release
+     - DL sources 2.31 to 2.48 GB to 1.71 to 2.08 GB and -25 to -38% time each; grammar 2.55 GB and 105 s to at most
+       1.89 GB and 65 s per source, ext 2.42 GB to at most 1.65 GB; runir's heaviest TU 2.55 GB to 2.44 GB (a parser),
+       summed memory +1.3 GB, CPU -1%
+   * - :rule:`T16`
+     - every repository context of loki, tyr and runir keeps its builders' writers, and their handles' ``EqualTo`` and
+       ``Hash``, out of line (``urd::out_of_line``), defined in the family's ``formatter*.cpp`` (DL's and ext's split in
+       two, the control and execution repositories' in their own, :rule:`T5`), each including the extern lists
+       (``declarations_instantiations.hpp``) of the contexts whose builders it writes; clang, Release, against the
+       sources before
+     - pyrunir summed memory 133.7 GB to 96.1 GB and CPU -37%, heaviest binding 4.83 GB to 2.86 GB; runir's library
+       +22 GB (its 16 defining sources at 1.6 to 2.5 GB), runir in all -5% memory and -14% CPU; pytyr 62.6 GB to
+       56.4 GB, heaviest 2.90 GB to 2.45 GB; tyr's planning unity source 2.33 GB and 89 s to 1.81 GB and 24 s with the
+       extern lists; loki unchanged within noise
    * - :rule:`T9`
      - runir constructor repository interning contracts moved from the DL family traits test into the nine
        ``repository_*.cpp`` sources
