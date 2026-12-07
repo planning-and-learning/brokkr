@@ -292,8 +292,11 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      handle that owns a builder or a record not interned yet), an ``urd::index_variant<L>``
      ``urd::child_variant<L, Context>``, a value held in place (``urd::data<U>`` of a kind whose record has no index
      and that has a builder) ``urd::builder<U, Context>`` (a plain value, with no builder, stays as it is), a key of a
-     label (a kind for which ``urd::resolution<urd::index<U>>`` is specialized: it names no stored record) itself, urd's flat containers std's (a ``flat_vector`` a ``std::vector``, a
-     ``flat_optional`` a ``std::optional``) of counterparts, anything else stays as it is, or is a type the record's
+     label (a kind for which ``urd::resolution<urd::index<U>>`` is specialized: it names no stored record) or of a kind
+     with no record (no ``urd::data<U>``, as a key part numbering what is not stored) itself, urd's flat containers std's (a ``flat_vector`` a ``std::vector``, a
+     ``flat_optional`` a ``std::optional``) of counterparts, a flat Store (``urd::Store<urd::sequence<E>, urd::flat>``) a
+     Store of counterparts (``urd::Store<urd::sequence<E'>>``, with whatever tags the builder needs, or a ``set`` or
+     ``multiset`` Store of them for a sorted list), anything else stays as it is, or is a type the record's
      field is assigned from (``operator=(const X&)``, as a state's bits are from their dense set). ``Context`` is the repository that holds ``U``'s records (``C`` for the
      record's own); the library's aliases are read through, an alias inside the builder is not (below). A field whose
      record type a trait or a template parameter's member computes (``typename choice_of<T, E>::type``,

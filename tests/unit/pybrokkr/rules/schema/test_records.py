@@ -18,7 +18,11 @@ from pybrokkr.rules.schema.records import (
     Record,
     binds,
     check,
+    allowed_base,
+    any_context,
     counterpart,
+    parameters_of,
+    untagged,
     forwarding,
     labeled,
     record_binding_findings,
@@ -56,6 +60,8 @@ template<typename... Fs> struct Functions {};
 """
 DECLARATIONS = """#pragma once
 namespace lib { struct Atom {}; struct Cost {}; struct Loose {}; struct Term {}; struct Local {}; struct Predicate {}; }
+// A kind with a record elsewhere: its keys name stored records.
+namespace urd { template<typename T> struct data; template<> struct data<lib::Predicate>; }
 // A tag named by an alias of a family member, as tyr names its objects.
 namespace lib { template<typename T> struct Family {}; struct ObjectTag {}; using Object = Family<ObjectTag>; }
 """
@@ -826,6 +832,19 @@ def test_a_mixin_declares_member_functions_alone_without_a_base(tmp_path: Path) 
     assert "lib::Probe: declares after() after functions(), which is its last member" in found
 
 
+@pytest.mark.parametrize(
+    ("spelling", "held", "allowed"),
+    [
+        ("view_mixin<lib::Probe, V>", True, True),
+        ("view_mixin<lib::Probe, V>", False, False),
+        ("urd::view_mixin<urd::kind_of_t<R>, V>", False, True),
+        ("lib::Reads<V>", True, False),
+    ],
+)
+def test_only_a_held_form_mixin_inherits_its_tags(spelling: str, held: bool, allowed: bool) -> None:  # noqa: FBT001
+    assert allowed_base(spelling, held=held) is allowed
+
+
 def test_a_mixin_reads_data_in_no_way(tmp_path: Path) -> None:
     found = probe_findings(tmp_path)
     assert "lib::Probe: reads record() of its view 1 times, not through member<>" in found  # through a variable
@@ -1290,11 +1309,31 @@ template<typename C> struct builder<lib::Plan, C> {{
         ("index_variant<mp_list<A,B>>", "child_variant<mp_list<A,B>,*>"),
         ("data<Network>", "data<Network>"),
         ("flat_vector<flat_optional<index<A>>>", "vector<optional<child<A,*>>>"),
+        ("Store<sequence<index<A>>,flat>", "Store<sequence<child<A,*>>>"),
+        ("Store<sequence<index<A>>,flat,sorted>", "Store<sequence<child<A,*>>>"),
+        ("Store<sequence<flat_variant<double,index<A>>>,flat>", "Store<sequence<variant<double,child<A,*>>>>"),
+        ("Store<sequence<data<Network>>,flat>", "Store<sequence<data<Network>>>"),
         ("uint32_t", "uint32_t"),
     ],
 )
 def test_the_counterpart_of_a_record_field(stored: str, held: str) -> None:
     assert counterpart(stored) == held
+
+
+def test_a_key_of_a_kind_with_no_record_stays_a_key() -> None:
+    assert counterpart("index<Bin>", records=frozenset({"Leaf"})) == "index<Bin>"
+    assert counterpart("index<Leaf>", records=frozenset({"Leaf"})) == "child<Leaf,*>"
+
+
+def test_a_template_header_names_its_parameters() -> None:
+    assert parameters_of("template < typename F , typename C >") == ["F", "C"]
+    assert parameters_of("template < typename F > requires std :: same_as < F , G >") == ["F"]
+
+
+def test_a_builder_chooses_the_tags_of_its_stores() -> None:
+    assert untagged("Store<sequence<Store<sequence<int>,flat>>,contiguous>") == "Store<sequence<Store<sequence<int>>>>"
+    assert untagged("Store<multiset<child<Row,*>>,sorted,unique,order_by<RowOrder>>") == "Store<sequence<child<Row,*>>>"
+    assert any_context("basic_child<Row,C>") == "child<Row,*>"
 
 
 def test_a_value_held_in_place_is_held_as_its_builder() -> None:

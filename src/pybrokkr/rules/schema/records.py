@@ -198,6 +198,11 @@ def written_type(member: ci.Cursor) -> str:
     return normalized(" ".join(tokens[: ends[0]])) if ends else normalized(member.type.spelling)
 
 
+def parameters_of(header: str) -> list[str]:
+    """The names of the parameters of the template header `header` (``template < typename F , typename C >``)."""
+    return re.findall(r"(\w+)\s*(?:=[^,>]*)?[,>]", header.split("requires", 1)[0])
+
+
 def header_of(cursor: ci.Cursor, without: str = "") -> str:
     """The template header of the specialization `cursor`, its tokens before ``struct``.
 
@@ -816,6 +821,15 @@ def deduces(template: ci.Cursor) -> bool:
     return any(re.search(rf"\b(?:auto|{'|'.join(map(re.escape, parameters)) or 'auto'})\b", each) for each in types)
 
 
+def allowed_base(spelling: str, *, held: bool) -> bool:
+    """Whether a mixin may have the base `spelling`: a held form's mixin inherits its tag's.
+
+    One held form's (``view_mixin<data<T>, V>``: `held`), or every held form's: urd's generic ``view_mixin<R, V>``,
+    whose base is the mixin of R's kind, ``view_mixin<kind_of_t<R>, V>``.
+    """
+    return "view_mixin<" in spelling and (held or "view_mixin<kind_of_t<" in spelling.replace("urd::", ""))
+
+
 def shape_findings(cursor: ci.Cursor, *, held: bool) -> list[str]:
     """What S3 does not allow of the members of the mixin `cursor` whatever it serves: their kinds, access and order.
 
@@ -828,8 +842,9 @@ def shape_findings(cursor: ci.Cursor, *, held: bool) -> list[str]:
         if each.kind in ARGUMENTS or each.kind.is_expression() or each.kind.is_attribute():
             continue
         if each.kind == ci.CursorKind.CXX_BASE_SPECIFIER:
-            if not (held and "view_mixin<" in each.type.spelling):
-                found.append(f"has the base {each.type.spelling}: a mixin has none but a held form's its tag's mixin")
+            spelling = each.type.spelling
+            if not allowed_base(spelling, held=held):
+                found.append(f"has the base {spelling}: a mixin has none but a held form's its tag's mixin")
         elif each.kind not in FUNCTION_KINDS:
             found.append(f"declares {each.kind.name.lower()} {each.spelling}: a mixin declares member functions alone")
         else:
@@ -1840,6 +1855,8 @@ class Defined:
     # The kinds whose keys are labels: urd::resolution<urd::index<U>> is specialized for them (in any library), so a key
     # of one names no stored record and reads as the library says
     labels: set[str] = field(default_factory=set[str])
+    # The kinds with a record: urd::data<U> is specialized for them (in any library), so a key of one names a stored record
+    stored: set[str] = field(default_factory=set[str])
     # The names of the classes of the library's own files the file reads: an alias of one of their names is ambiguous
     # once namespaces are dropped
     classes: set[str] = field(default_factory=set[str])
@@ -2051,21 +2068,28 @@ READ_THROUGH = {"child", "child_variant", "builder"}
 
 
 def counterpart(  # noqa: PLR0911 (one return per form)
-    stored: str, values: frozenset[str] | None = None, labels: frozenset[str] | None = None
+    stored: str,
+    values: frozenset[str] | None = None,
+    labels: frozenset[str] | None = None,
+    records: frozenset[str] | None = None,
 ) -> str:
     """The builder field that holds the record field of the bare, expanded type `stored`.
 
     A key its child (a key of several parts the child of its last part's kind), an index variant a child variant, a
     value held in place (a data<U> of a kind in `values`: its record has no index) its builder, urd's flat containers
-    std's, std's containers of counterparts element by element, anything else itself.
-    A key of a label (a kind in `labels`) names no stored record: it stays itself.
+    std's, a flat Store a Store of counterparts (its tags the builder's own), std's containers and sequences of counterparts
+    element by element, anything else itself.
+    A key of a label (a kind in `labels`) or of a kind with no record (none in `records`, where given) names no stored
+    record: it stays itself.
     What is read through a context is so through any (`*`): a child may live in another repository than its holder.
     """
     values = values or frozenset()
     labels = labels or frozenset()
     name, given = arguments(stored)
-    if name in {"index", "key"} and given and arguments(given[-1])[0] in labels:
-        return stored
+    if name in {"index", "key"} and given:
+        kind = arguments(given[-1])[0]
+        if kind in labels or (records is not None and kind not in records):
+            return stored
     if name in {"index", "key"} and given:
         return f"child<{given[-1]},*>"
     if name == "index_variant" and len(given) == 1:
@@ -2073,9 +2097,14 @@ def counterpart(  # noqa: PLR0911 (one return per form)
     if name == "data" and len(given) == 1 and arguments(given[0])[0] in values:
         return f"builder<{given[0]},*>"
     if name in FLAT and given:
-        return f"{FLAT[name]}<{','.join(counterpart(each, values, labels) for each in given)}>"
+        return f"{FLAT[name]}<{','.join(counterpart(each, values, labels, records) for each in given)}>"
+    if name == "Store" and given:
+        # A flat Store (a record's list) is a Store of counterparts, the builder's list; its tags are the builder's own.
+        return f"Store<{counterpart(given[0], values, labels, records)}>"
+    if name == "sequence" and len(given) == 1:
+        return f"sequence<{counterpart(given[0], values, labels, records)}>"
     if name in {"vector", "optional", "pair", "variant"} and given:
-        return f"{name}<{','.join(counterpart(each, values, labels) for each in given)}>"
+        return f"{name}<{','.join(counterpart(each, values, labels, records) for each in given)}>"
     return stored
 
 
@@ -2083,6 +2112,8 @@ def any_context(text: str) -> str:
     """The bare type `text` with the context each child, child variant and builder is read through written `*`."""
     name, given = arguments(text)
     given = [any_context(each) for each in given]
+    if name == "basic_child" and len(given) == 2:  # noqa: PLR2004 (urd::child<T, C> is basic_child<T, C> by default)
+        name = "child"
     if name in READ_THROUGH and len(given) == 2:  # noqa: PLR2004 (a kind and its context)
         given[-1] = "*"
     return f"{name}<{','.join(given)}>" if given else name
@@ -2090,6 +2121,19 @@ def any_context(text: str) -> str:
 
 # A type a trait computes (``typename choice_of<T, E>::type``): which one it is, only the compiler knows.
 TRAIT = re.compile(r"\btypename|::template\b|::type\b")
+
+
+def untagged(text: str) -> str:
+    """The bare type `text` with each Store's tags dropped and an ordered Store's kind read as a sequence.
+
+    Which container a builder holds its list in is its own: a sorted, unique list may be a set of counterparts.
+    """
+    name, given = arguments(text)
+    given = [untagged(each) for each in given]
+    if name == "Store" and given:
+        kind, elements = arguments(given[0])
+        given = [f"sequence<{','.join(elements)}>" if kind in {"set", "multiset"} and len(elements) == 1 else given[0]]
+    return f"{name}<{','.join(given)}>" if given else name
 
 
 def labeled(text: str) -> str:
@@ -2114,6 +2158,7 @@ class Declarations:
     classes: set[str]
     assigned: dict[str, set[str]]
     labels: frozenset[str] = frozenset()
+    stored: frozenset[str] | None = None
 
 
 # What a builder of a kind with no record is told
@@ -2170,13 +2215,16 @@ def pair_builders(builders: list[Builder], records: list[Record], declared: Decl
         if built.indexed != record.indexed:
             which = "has an index, its record none" if built.indexed else "has no index, its record has one"
             found.append(Finding(where, f"builder<{built.qualified}> {which}"))
+        # A kind with a record: one with a data<U> anywhere, or any of its template's parameters (a record of a family F).
+        kinds = None if declared.stored is None else declared.stored | set(parameters_of(built.header))
         for name, written, stored in zip(built.fields, built.types, record.types, strict=True):
             stored_type = expanded(stored, aliases, classes)
             if TRAIT.search(stored_type) or TRAIT.search(expanded(written, aliases, classes)):
                 continue  # computed by a trait's specializations: the compiler compares it (urd::assign)
-            expected = labeled(any_context(counterpart(bare(stored_type), values, declared.labels)))
-            held = labeled(any_context(bare(expanded(written, aliases, classes))))
-            if held != expected and held not in declared.assigned.get(stored_type, set()) | declared.assigned.get(
+            expected = labeled(any_context(counterpart(bare(stored_type), values, declared.labels, kinds)))
+            written_type = labeled(any_context(bare(expanded(written, aliases, classes))))
+            held = labeled(untagged(written_type))
+            if held != expected and written_type not in declared.assigned.get(stored_type, set()) | declared.assigned.get(
                 stored_type.split("<", 1)[0], set()
             ):
                 what = f"the field {name} of type {written}, not {expected}"
@@ -2258,19 +2306,23 @@ def class_declarations(cursor: ci.Cursor, name: str, scope: str, defined: Define
         defined.builder_only.add(name)
 
 
-def label_kinds(cursor: ci.Cursor, labels: set[str]) -> None:
-    """Adds to `labels` the kind of each urd::resolution<urd::index<U>> specialization `cursor` declares.
+def label_kinds(cursor: ci.Cursor, labels: set[str], stored: set[str]) -> None:
+    """Adds to `labels` the kind of each urd::resolution<urd::index<U>> specialization `cursor` declares, to `stored`
+    that of each urd::data<U> specialization.
 
     `cursor` is a unit or a namespace, its declarations in any file; each kind is U's name without its namespaces and
     arguments.
     """
     for child in cursor.get_children():
+        name = (child.displayname or "").replace("(anonymous namespace)::", "")
         if child.kind == ci.CursorKind.NAMESPACE:
-            label_kinds(child, labels)
+            label_kinds(child, labels, stored)
         elif child.spelling == "resolution" and (
-            found := re.match(r"resolution<\s*(?:::)?urd::index<\s*(?:::)?([\w:]+)", child.displayname or "")
+            found := re.match(r"resolution<\s*(?:::)?urd::index<\s*(?:::)?([\w:]+)", name)
         ):
             labels.add(found.group(1).rsplit("::", 1)[-1])
+        elif child.spelling == "data" and (found := re.match(r"data<\s*(?:::)?([\w:]+)", name)):
+            stored.add(found.group(1).rsplit("::", 1)[-1])
 
 
 def expanded_later(text: str, scope: str) -> tuple[str, str]:
@@ -2299,7 +2351,7 @@ def file_findings(repository: Path, file: str, data: Database, own: frozenset[st
         defined.record_found.append(Finding(file, f"does not parse: {error}"))
         return defined
     library_declarations(unit.cursor, own or frozenset(), repository.resolve(), defined)
-    label_kinds(unit.cursor, defined.labels)
+    label_kinds(unit.cursor, defined.labels, defined.stored)
     seen: set[tuple[str, str, int, int]] = set()
     for cursor in top_level(unit.cursor, path):
         for function in listed_in(cursor):
@@ -2631,6 +2683,7 @@ def check(repository: Path, compile_commands: Path, jobs: int | None = None) -> 
     aliases: dict[str, Alias | None] = {}
     builder_only: set[str] = set()
     labels: set[str] = set()
+    stored: set[str] = set()
     classes: set[str] = set()
     assigns: dict[str, set[tuple[str, str]]] = {}
     free: dict[tuple[str, str, int, int], list[str]] = {}
@@ -2645,6 +2698,7 @@ def check(repository: Path, compile_commands: Path, jobs: int | None = None) -> 
         found["S2"].extend(each.builder_found)
         builder_only |= each.builder_only
         labels |= each.labels
+        stored |= each.stored
         classes |= each.classes
         for name, taken in each.assigns.items():
             assigns.setdefault(name, set()).update(taken)
@@ -2670,7 +2724,7 @@ def check(repository: Path, compile_commands: Path, jobs: int | None = None) -> 
         for name, taken in assigns.items()
     }
     found["S2"].extend(
-        pair_builders(builders, records, Declarations(aliases, builder_only, classes, assigned, frozenset(labels)))
+        pair_builders(builders, records, Declarations(aliases, builder_only, classes, assigned, frozenset(labels), frozenset(stored)))
     )
     if bindings:
         found["S4"].extend(builder_binding_findings(builders, records, tags["bind_builder"]))
