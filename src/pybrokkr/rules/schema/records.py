@@ -1855,7 +1855,8 @@ class Defined:
     # The kinds whose keys are labels: urd::resolution<urd::index<U>> is specialized for them (in any library), so a key
     # of one names no stored record and reads as the library says
     labels: set[str] = field(default_factory=set[str])
-    # The kinds with a record: urd::data<U> is specialized for them (in any library), so a key of one names a stored record
+    # The kinds with a record: urd::data<U> is specialized for them (in any library), so a key of one names a stored
+    # record
     stored: set[str] = field(default_factory=set[str])
     # The names of the classes of the library's own files the file reads: an alias of one of their names is ambiguous
     # once namespaces are dropped
@@ -2077,8 +2078,8 @@ def counterpart(  # noqa: PLR0911 (one return per form)
 
     A key its child (a key of several parts the child of its last part's kind), an index variant a child variant, a
     value held in place (a data<U> of a kind in `values`: its record has no index) its builder, urd's flat containers
-    std's, a flat Store a Store of counterparts (its tags the builder's own), std's containers and sequences of counterparts
-    element by element, anything else itself.
+    std's, a flat Store a Store of counterparts (its tags the builder's own), std's containers and sequences of
+    counterparts element by element, anything else itself.
     A key of a label (a kind in `labels`) or of a kind with no record (none in `records`, where given) names no stored
     record: it stays itself.
     What is read through a context is so through any (`*`): a child may live in another repository than its holder.
@@ -2215,7 +2216,8 @@ def pair_builders(builders: list[Builder], records: list[Record], declared: Decl
         if built.indexed != record.indexed:
             which = "has an index, its record none" if built.indexed else "has no index, its record has one"
             found.append(Finding(where, f"builder<{built.qualified}> {which}"))
-        # A kind with a record: one with a data<U> anywhere, or any of its template's parameters (a record of a family F).
+        # A kind with a record: one with a data<U> anywhere, or any of its template's parameters (a record of a family
+        # F).
         kinds = None if declared.stored is None else declared.stored | set(parameters_of(built.header))
         for name, written, stored in zip(built.fields, built.types, record.types, strict=True):
             stored_type = expanded(stored, aliases, classes)
@@ -2224,9 +2226,9 @@ def pair_builders(builders: list[Builder], records: list[Record], declared: Decl
             expected = labeled(any_context(counterpart(bare(stored_type), values, declared.labels, kinds)))
             written_type = labeled(any_context(bare(expanded(written, aliases, classes))))
             held = labeled(untagged(written_type))
-            if held != expected and written_type not in declared.assigned.get(stored_type, set()) | declared.assigned.get(
-                stored_type.split("<", 1)[0], set()
-            ):
+            if held != expected and written_type not in declared.assigned.get(
+                stored_type, set()
+            ) | declared.assigned.get(stored_type.split("<", 1)[0], set()):
                 what = f"the field {name} of type {written}, not {expected}"
                 found.append(
                     Finding(where, f"builder<{built.qualified}> has {what}: the counterpart of its record's {stored}")
@@ -2307,8 +2309,7 @@ def class_declarations(cursor: ci.Cursor, name: str, scope: str, defined: Define
 
 
 def label_kinds(cursor: ci.Cursor, labels: set[str], stored: set[str]) -> None:
-    """Adds to `labels` the kind of each urd::resolution<urd::index<U>> specialization `cursor` declares, to `stored`
-    that of each urd::data<U> specialization.
+    """Adds the kinds of `cursor`'s specializations: resolution<index<U>>'s to `labels`, data<U>'s to `stored`.
 
     `cursor` is a unit or a namespace, its declarations in any file; each kind is U's name without its namespaces and
     arguments.
@@ -2724,7 +2725,11 @@ def check(repository: Path, compile_commands: Path, jobs: int | None = None) -> 
         for name, taken in assigns.items()
     }
     found["S2"].extend(
-        pair_builders(builders, records, Declarations(aliases, builder_only, classes, assigned, frozenset(labels), frozenset(stored)))
+        pair_builders(
+            builders,
+            records,
+            Declarations(aliases, builder_only, classes, assigned, frozenset(labels), frozenset(stored)),
+        )
     )
     if bindings:
         found["S4"].extend(builder_binding_findings(builders, records, tags["bind_builder"]))

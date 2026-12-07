@@ -16,16 +16,16 @@ if shutil.which("clang++") is None:
 from pybrokkr.rules.schema.records import (
     TRAIT,
     Record,
-    binds,
-    check,
     allowed_base,
     any_context,
+    binds,
+    check,
     counterpart,
-    parameters_of,
-    untagged,
     forwarding,
     labeled,
+    parameters_of,
     record_binding_findings,
+    untagged,
 )
 
 # Just enough of urd for the headers below to parse.
@@ -841,7 +841,7 @@ def test_a_mixin_declares_member_functions_alone_without_a_base(tmp_path: Path) 
         ("lib::Reads<V>", True, False),
     ],
 )
-def test_only_a_held_form_mixin_inherits_its_tags(spelling: str, held: bool, allowed: bool) -> None:  # noqa: FBT001
+def test_only_a_held_form_mixin_inherits_its_tags(spelling: str, held: bool, allowed: bool) -> None:
     assert allowed_base(spelling, held=held) is allowed
 
 

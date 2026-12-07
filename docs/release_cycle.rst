@@ -27,17 +27,17 @@ The libraries are released to PyPI as one chain, upstream first:
      - ``pyyggdrasil``
      - ``pyurd``
    * - 5
-     - loki
-     - ``pypddl``
-     - ``pyurd``, ``pyyggdrasil``
-   * - 6
-     - tyr
-     - ``pytyr``
-     - ``pyurd``, ``pyyggdrasil``, ``pypddl``
-   * - 7
      - vefr
      - ``pyvefr``
      - ``pyurd``
+   * - 6
+     - loki
+     - ``pypddl``
+     - ``pyurd``, ``pyyggdrasil``
+   * - 7
+     - tyr
+     - ``pytyr``
+     - ``pyurd``, ``pyyggdrasil``, ``pypddl``, ``pyvefr``
    * - 8
      - runir
      - ``pyrunir``
