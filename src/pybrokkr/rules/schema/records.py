@@ -24,8 +24,9 @@ import clang.cindex as ci
 from pybrokkr.rules.coding.fallbacks import flags_of, index, resource_dir
 from pybrokkr.rules.layout.files import Finding, tracked
 
-METHODS = ["fields", "identifying_members", "cista_members"]
-# The list a record declares only where it needs it: identifying_members() where some of its fields identify it.
+# The member aliases that list a record's members, in their order.
+MEMBER_LISTS = ["fields", "identifying_members"]
+# The list a record declares only where it needs it: identifying_members where some of its fields identify it.
 OPTIONAL = {"identifying_members"}
 # The kinds of a specialization's children that are its template arguments and parameters, not its members.
 ARGUMENTS = {
@@ -365,30 +366,33 @@ def form(cursor: ci.Cursor) -> str:
     return f"{which} {how}"
 
 
-def list_findings(methods: list[ci.Cursor], names: list[str], *, indexed: bool) -> list[str]:
+def is_list(member: ci.Cursor) -> bool:
+    """Whether `member` is one of the member aliases that list a record's members (MEMBER_LISTS)."""
+    return member.kind == ci.CursorKind.TYPE_ALIAS_DECL and member.spelling in MEMBER_LISTS
+
+
+def list_findings(lists: list[ci.Cursor], names: list[str], *, indexed: bool) -> list[str]:
     """What S1 does not allow of the member lists of `names`.
 
-    The lists are fields() (a field its key() reads that does not identify it promises urd::key_part),
-    identifying_members() and cista_members().
+    The lists are the aliases fields (a field its key() reads that does not identify it promises urd::key_part) and
+    identifying_members.
     """
     found: list[str] = []
-    bodies = {each.spelling: words(each) for each in methods}
+    bodies = {each.spelling: words(each) for each in lists}
     if "fields" in bodies:
         listed = re.findall(r'field < "(\w+)" ,', " ".join(bodies["fields"]))
         if listed != names or members_named(bodies["fields"]) != names:
-            found.append(f"fields() names {listed}, not the fields {names} under their names")
+            found.append(f"fields names {listed}, not the fields {names} under their names")
     if "identifying_members" in bodies:
         # Which members identify the record is its semantics (its index, where a registered record is its index); that
         # they are its members is its schema. All its fields identify a record that declares none: only a real subset
         # (or its index) is declared.
         named = members_named(bodies["identifying_members"])
         members = ["index", *names] if indexed else names
-        if "members_of ( fields ( ) )" in " ".join(bodies["identifying_members"]) or (names and named == names):
-            found.append(
-                "identifying_members() names all its fields: a record that declares none is identified by them"
-            )
+        if "fields :: members" in " ".join(bodies["identifying_members"]) or (names and named == names):
+            found.append("identifying_members names all its fields: a record that declares none is identified by them")
         elif not named or not set(named) <= set(members):
-            found.append(f"identifying_members() names {named}, not some of the members {members}")
+            found.append(f"identifying_members names {named}, not some of the members {members}")
     if "fields" in bodies:
         # The fields its key() reads that do not identify it (a row's relation) promise urd::key_part: none identifying.
         parts = re.findall(
@@ -396,28 +400,18 @@ def list_findings(methods: list[ci.Cursor], names: list[str], *, indexed: bool) 
         )
         identifying = members_named(bodies["identifying_members"]) if "identifying_members" in bodies else names
         if set(parts) & set(identifying):
-            found.append(
-                f"fields() promises urd::key_part of {sorted(set(parts) & set(identifying))}, which identify it"
-            )
-    stored = ["index", *names] if indexed else names
-    if "cista_members" in bodies and "cista_members_of <" not in " ".join(bodies["cista_members"]):
-        named = members_named(bodies["cista_members"])
-        if named == stored:
-            found.append("cista_members() lists its members by hand, not urd::cista_members_of<data>()")
-        else:
-            found.append(f"cista_members() names {named}, not {stored}")
+            found.append(f"fields promises urd::key_part of {sorted(set(parts) & set(identifying))}, which identify it")
     return found
 
 
-# S1's blocks, in their order: the index, the fields, the constructors, the five (or copyable()), the three lists.
+# S1's blocks, in their order: the index, the fields, the constructors, the five (or copyable()), the two lists.
 BLOCKS = [
     "the index",
     "a field",
     "a constructor",
     "a special member",
-    "fields()",
-    "identifying_members()",
-    "cista_members()",
+    "fields",
+    "identifying_members",
 ]
 
 
@@ -429,7 +423,7 @@ def block_of(member: ci.Cursor) -> int:
         return 3
     if member.kind == ci.CursorKind.CONSTRUCTOR:
         return 2
-    return 4 + METHODS.index(member.spelling)
+    return 4 + MEMBER_LISTS.index(member.spelling)
 
 
 def block_findings(members: list[ci.Cursor]) -> list[str]:
@@ -442,7 +436,8 @@ def block_findings(members: list[ci.Cursor]) -> list[str]:
         for each in members
         if each.kind in {ci.CursorKind.FIELD_DECL, ci.CursorKind.CONSTRUCTOR}
         or is_special(each)
-        or each.spelling in {*METHODS, "copyable"}
+        or is_list(each)
+        or each.spelling == "copyable"
     ]
     for before, after in itertools.pairwise(members):
         if block_of(after) < block_of(before):
@@ -466,7 +461,8 @@ def record_findings(cursor: ci.Cursor) -> tuple[Record, list[str]]:
         for each in members
         if each.kind in {ci.CursorKind.CXX_METHOD, ci.CursorKind.FUNCTION_TEMPLATE} and each not in special
     ]
-    known = [*fields, *constructors, *methods, *special]
+    lists = [each for each in members if is_list(each)]
+    known = [*fields, *constructors, *methods, *special, *lists]
     others = [each for each in members if each not in known and each.kind != ci.CursorKind.CXX_BASE_SPECIFIER]
     say.extend(f"declares {each.kind.name.lower()} {each.spelling}" for each in others)
     # Whether a record has an index is its semantics (an interned one does: interning writes it); where it has one, the
@@ -496,11 +492,12 @@ def record_findings(cursor: ci.Cursor) -> tuple[Record, list[str]]:
         methods = methods[:-1]
     elif indexed:
         say.append("has an index but no key(), its last member, returning its urd::key<...>")
-    # identifying_members() is declared only where it is a real subset of the fields (list_findings).
-    spellings = [each.spelling for each in methods]
-    if spellings != [each for each in METHODS if each not in OPTIONAL or each in spellings]:
-        say.append(f"has the functions {spellings}, not {METHODS} (the optional ones where needed)")
-    say.extend(list_findings(methods, names, indexed=indexed))
+    say.extend(f"declares the function {each.spelling}" for each in methods)
+    # identifying_members is declared only where it is a real subset of the fields (list_findings).
+    spellings = [each.spelling for each in lists]
+    if spellings != [each for each in MEMBER_LISTS if each not in OPTIONAL or each in spellings]:
+        say.append(f"has the lists {spellings}, not {MEMBER_LISTS} (the optional ones where needed)")
+    say.extend(list_findings(lists, names, indexed=indexed))
     parameters = tuple(
         each.spelling
         for each in cursor.get_children()
@@ -1176,10 +1173,10 @@ FOLDS = {
 }
 # A tracked file that may bind: it names one of these
 BINDS = (*BINDERS, *FOLDS, "class_<")
-# A record or mixin, a value's fields(), a function list
+# A record or mixin, a value's fields, a function list
 DEFINED = (
     r"(?:struct|class)\s+(?:::)?(?:urd::)?(?:data|view_mixin|resolution|key_of)\s*<",
-    r"static\s+constexpr\s+[^;{=()]*\bfields\s*\(",
+    r"\busing\s+fields\s*=",
     r"\burd::function\s*<",
 )
 DEFINES = re.compile("|".join(DEFINED))
@@ -1807,14 +1804,14 @@ def value_of(cursor: ci.Cursor) -> tuple[str, list[str]] | None:
 
     Its name with its namespaces; None where it defines none.
 
-    A value is a struct or class template, no urd::data specialization, with a static fields() and
-    identifying_members(); one with fields() alone is printable (urd's formatter writes it), no value. It is a plain
-    struct: its data members public, each named by fields(), in order.
+    A value is a struct or class template, no urd::data specialization, with the member aliases fields and
+    identifying_members; one with fields alone is printable (urd's formatter writes it), no value. It is a plain
+    struct: its data members public, each named by fields, in order.
     """
     if cursor.kind not in VALUE_KINDS or not cursor.is_definition():
         return None
-    methods = [each for each in cursor.get_children() if each.kind == ci.CursorKind.CXX_METHOD]
-    if not {"fields", "identifying_members"} <= {each.spelling for each in methods}:
+    lists = [each for each in cursor.get_children() if is_list(each)]
+    if not set(MEMBER_LISTS) <= {each.spelling for each in lists}:
         return None
     members = [each for each in cursor.get_children() if each.kind == ci.CursorKind.FIELD_DECL]
     names = [each.spelling for each in members]
@@ -1824,10 +1821,10 @@ def value_of(cursor: ci.Cursor) -> tuple[str, list[str]] | None:
         if each.access_specifier != ci.AccessSpecifier.PUBLIC
     ]
     listed = re.findall(
-        r'field < "(\w+)" ,', " ".join(words(next(each for each in methods if each.spelling == "fields")))
+        r'field < "(\w+)" ,', " ".join(words(next(each for each in lists if each.spelling == "fields")))
     )
     if listed != names:
-        say.append(f"fields() names {listed}, not its data members {names}")
+        say.append(f"fields names {listed}, not its data members {names}")
     return qualified(cursor), say
 
 
@@ -1933,23 +1930,23 @@ def listed_members(functions: list[ci.Cursor]) -> set[str]:
     }
 
 
-def builder_method_findings(methods: list[ci.Cursor], names: list[str], *, indexed: bool) -> list[str]:
-    """What S2 does not allow of a builder's member functions.
+def builder_method_findings(
+    methods: list[ci.Cursor], lists: list[ci.Cursor], names: list[str], *, indexed: bool
+) -> list[str]:
+    """What S2 does not allow of a builder's member lists and functions.
 
-    fields() and identifying_members() are static; each public member function is a mutator (neither static nor const)
-    its functions() lists; a private one is a helper.
+    It lists its fields (the member alias fields, and identifying_members where its record does); each public member
+    function is a mutator (neither static nor const) its functions() lists; a private one is a helper.
     """
     say: list[str] = []
-    lists = [each for each in methods if each.spelling in {"fields", "identifying_members"}]
-    if not any(each.spelling == "fields" and declared_static(each) for each in lists):
-        say.append("has no static fields()")
-    say.extend(f"declares {each.spelling}() not static" for each in lists if not declared_static(each))
+    if not any(each.spelling == "fields" for each in lists):
+        say.append("has no member alias fields")
     say.extend(list_findings(lists, names, indexed=indexed))
     functions = [each for each in methods if each.spelling == "functions" and declared_static(each)]
     listed = listed_members(functions)
     for each in methods:
         # A private member is a helper of its own: no reader reaches it, so it is no second place to read the builder
-        if each in lists or each in functions or each.access_specifier != ci.AccessSpecifier.PUBLIC:
+        if each in functions or each.access_specifier != ci.AccessSpecifier.PUBLIC:
             continue
         if declared_static(each):
             say.append(f"declares the static function {each.spelling}")
@@ -1965,10 +1962,10 @@ def builder_findings(cursor: ci.Cursor, file: str) -> tuple[Builder, list[str]]:
     """The builder `cursor` defines, and what of it S2 allows not, by itself (its record's fields are pair_builders').
 
     A builder has its index where its record has one, first; its fields, each the counterpart of its record's field
-    (pair_builders), then any fields of its own that fields() does not name (what it keeps for its repository);
-    ``fields()`` and ``identifying_members()``; and public member functions that change it, none const or static, each
-    listed in its ``functions()`` (bind_builder binds what it lists): a read is its view's (its mixin's), as a
-    record's is. A private one is a helper of its own.
+    (pair_builders), then any fields of its own that fields does not name (what it keeps for its repository); the
+    member aliases ``fields`` and ``identifying_members``; and public member functions that change it, none const or
+    static, each listed in its ``functions()`` (bind_builder binds what it lists): a read is its view's (its
+    mixin's), as a record's is. A private one is a helper of its own.
     """
     spelling = normalized(cursor.displayname or cursor.type.spelling)
     qualified = qualified_of(spelling, "builder")
@@ -1980,22 +1977,23 @@ def builder_findings(cursor: ci.Cursor, file: str) -> tuple[Builder, list[str]]:
         say.append("has a base class")
     fields = [each for each in members if each.kind == ci.CursorKind.FIELD_DECL]
     methods = [each for each in members if each.kind in {ci.CursorKind.CXX_METHOD, ci.CursorKind.FUNCTION_TEMPLATE}]
-    others = [each for each in members if each not in fields and each not in methods and each not in bases]
+    lists = [each for each in members if is_list(each)]
+    others = [each for each in members if each not in fields and each not in methods and each not in bases + lists]
     say.extend(f"declares {each.kind.name.lower()} {each.spelling}" for each in others)
     names, types, indexed, field_say = builder_field_findings(fields)
     say.extend(field_say)
     # Its own fields, after its record's: what it keeps for its repository (a successor's parent), no field of its
-    # record, so neither fields() nor the pairing with its record names them.
+    # record, so neither fields nor the pairing with its record names them.
     listed = {
         name
-        for each in methods
+        for each in lists
         if each.spelling == "fields"
         for name in re.findall(r'field < "(\w+)" ,', " ".join(words(each)))
     }
     while names and names[-1] not in listed:
         names.pop()
         types.pop()
-    say.extend(builder_method_findings(methods, names, indexed=indexed))
+    say.extend(builder_method_findings(methods, lists, names, indexed=indexed))
     header = header_of(cursor, without=context)
     return Builder(qualified, header, tuple(names), tuple(types), indexed, file, cursor.location.line, context), say
 

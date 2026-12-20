@@ -240,12 +240,10 @@ Instantiation
   owned object by raw pointer and keep the ownership in the out-of-class special members
   (:rule:`T11`), keep one object per type in flat bases (``struct Slots : Slot<Ts>... {}``,
   listed in reverse to keep ``std::tuple``'s destruction order: pooled objects may own handles into the pools of
-  later types), and list record fields as member pointers
-  (``static constexpr auto cista_members() noexcept { return ygg::Members<&Data::index, &Data::a> {}; }``; our cista
-  fork folds over a static ``cista_members()`` that returns such a pack) so that serialization, hashing, child visits
-  and ``clear()`` fold over the pointers (``ygg::for_each_member``, ``ygg::clear_members``) instead of ``std::tie``
-  and ``std::apply``. A ``cista_members()`` that returns ``std::tie`` in a non-template record compiles in every
-  includer. Find such costs with clang's ``-ftime-trace`` over the heaviest TUs, summed by template name.
+  later types), and list record fields as member pointers (``using fields = urd::Fields<urd::field<"a", &Data::a>>;``;
+  urd gives every record's members to our cista fork once, by a free ``cista_members(cista::members_tag<R>)``, its
+  index then its fields) so that serialization, hashing, child visits and ``clear()`` fold over the pointers
+  (``ygg::for_each_member``, ``ygg::clear_members``) instead of ``std::tie`` and ``std::apply``. Find such costs with clang's ``-ftime-trace`` over the heaviest TUs, summed by template name.
 
 - .. rule:: template-compute-per-value
   .. rule:: T13
@@ -589,10 +587,9 @@ Examples
        -8%; no TU heavier
    * - :rule:`T10`
      - records list their identifying members as member pointers,
-       ``static constexpr auto identifying_members() noexcept { return ygg::Members<&Data::a, &Data::b> {}; }``, instead
-       of returning ``std::tie(a, b)``; ``Hash``, ``EqualTo`` and ``Less`` fold over the pointers, so no tuple,
-       ``std::tie`` or ``std::apply`` is instantiated per record type (a static function, not a type alias: a class
-       template is still incomplete while its own aliases are instantiated)
+       ``using identifying_members = ygg::Members<&Data::a, &Data::b>;``, instead of returning ``std::tie(a, b)``;
+       ``Hash``, ``EqualTo`` and ``Less`` fold over the pointers, so no tuple, ``std::tie`` or ``std::apply`` is
+       instantiated per record type
      - tyr's 107 records converted: summed memory 188.4 GB to 176.7 GB, median 784 MB to 701 MB, CPU -5%; one TU +36 MB
    * - :rule:`T11`
      - yggdrasil ``IndexedHashSet`` (both) holds its element vector by value and its value-to-index table (``Lookup``:
@@ -740,10 +737,9 @@ Examples
      - summed memory tyr 141.1 GB to 138.7 GB (above 1 GiB 30 to 28), runir 143.8 GB to 142.3 GB, loki and yggdrasil
        -0.3%; peak at -j32 tyr 37.5 GB to 35.6 GB, runir 67.3 GB to 64.0 GB; CPU +2 to +3% in tyr and runir in two runs
    * - :rule:`T12`
-     - records return their fields from a static ``cista_members()`` as ``ygg::Members<&Data::index, ...>`` instead of
-       ``std::tie`` (254 classes in the four repositories; four tyr rule class templates keep ``cista_members()``); the
-       cista fork folds over the pointers in ``for_each_field`` and ``for_each_ptr_field`` and builds a tuple only in
-       ``to_tuple``; same type hash
+     - cista reads records' fields as member pointers, ``ygg::Members<&Data::index, ...>``, instead of ``std::tie`` (254
+       classes in the four repositories); the cista fork folds over the pointers in ``for_each_field`` and
+       ``for_each_ptr_field`` and builds a tuple only in ``to_tuple``; same type hash
      - summed memory yggdrasil 52.6 GB to 50.6 GB, loki 65.5 GB to 60.6 GB (median 346 MB to 308 MB), tyr 138.7 GB to
        128.8 GB (median 509 MB to 480 MB, above 1 GiB 28 to 21, max 1.51 GB to 1.42 GB), runir 142.3 GB to 129.1 GB
        (median 541 MB to 507 MB, above 1 GiB 47 to 41); CPU -4 to -12%; peak at -j32 loki 16.6 GB to 14.4 GB, tyr 35.6

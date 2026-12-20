@@ -118,8 +118,7 @@ The goal differs, and with it the design:
        <text x="470" y="500">+ index : key&lt;Atom&gt;</text>
        <text x="470" y="520">+ predicate : index&lt;Predicate&gt;</text>
        <text x="470" y="540">+ terms : flat_vector&lt;index&lt;Term&gt;&gt;</text>
-       <text x="470" y="570">+ fields()</text>
-       <text x="470" y="590">+ cista_members()</text>
+       <text x="470" y="570">+ fields</text>
        <text x="1070" y="242" text-anchor="middle" font-weight="700" style="fill: var(--color-brand-primary);">index_view&lt;Atom, Store&gt;</text>
        <text x="910" y="274">- index : index&lt;Atom&gt;</text>
        <text x="910" y="294">- context : const Store*</text>
@@ -135,7 +134,7 @@ The goal differs, and with it the design:
        <text x="30" y="500">+ index : key&lt;Atom&gt;</text>
        <text x="30" y="520" font-size="12">+ predicate : child&lt;Predicate, C&gt;</text>
        <text x="30" y="540" font-size="12">+ terms : vector&lt;child&lt;Term, C&gt;&gt;</text>
-       <text x="30" y="570">+ fields()</text>
+       <text x="30" y="570">+ fields</text>
        <text x="409" y="277" text-anchor="middle" font-size="12">context</text>
        <text x="851" y="277" text-anchor="middle" font-size="12">context</text>
        <text x="640" y="412" font-size="12">0..*</text>
@@ -219,18 +218,17 @@ stored record's other fields and its key (a state's derived atoms), and a new re
             return true;
         }
 
-  #. ``fields()``, which names each field once, under its member's name: ``urd::Fields<urd::field<"<member>",
-     &data::<member>>...>``. A field also says what the record promises of it, by the tags a Store promises them: a
+  #. ``using fields = urd::Fields<urd::field<"<member>", &data::<member>>...>;``, which names each field once, under
+     its member's name; urd serializes the record by its index and these fields, in their order. A field also says what the record promises of it, by the tags a Store promises them: a
      list the record holds as a set is ``urd::field<"<member>", &data::<member>, urd::sorted, urd::unique>``, and the
      library canonicalizes it so before it interns the record, with no list of such members elsewhere. A field its
      ``key()`` reads that does not identify the record is ``urd::field<"<member>", &data::<member>, urd::key_part>``,
      which a lookup by identity writes beside the identifying fields, so that the key's parts select the container the
      record is looked up in (a row's ``relation``, whose values alone identify it); urd checks that the identifying
      fields and the key parts hold every part of the key but the last (``urd::LookedUpByFields``);
-  #. ``identifying_members()``, only where the record stores more than identifies it: the members that make it what it
-     is (``urd::Members<&data::<member>...>``, or its index where a registered record is its index). A record that
-     declares none is identified by all its fields;
-  #. ``cista_members()``: ``urd::cista_members_of<data>()``, the index and the fields in their order;
+  #. ``using identifying_members = urd::Members<&data::<member>...>;``, only where the record stores more than
+     identifies it: the members that make it what it is (or its index, where a registered record is its index). A
+     record that declares none is identified by all its fields;
   #. ``key()``, where it has an index: its whole key, ``urd::key_t<T>``, the one way urd reads it: the fields that
      select the container it lies in, if any, then its index (an atom's ``urd::key<Atom>(index)``, a row's
      ``urd::key<F, Row<F>>(relation, index)``).
@@ -259,11 +257,7 @@ stored record's other fields and its key (a state's derived atoms), and a new re
          data& operator=(data&& other) = default;
          ~data() = default;
 
-         static constexpr auto fields() noexcept
-         {
-             return urd::Fields<urd::field<"predicate", &data::predicate>, urd::field<"terms", &data::terms>> {};
-         }
-         static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+         using fields = urd::Fields<urd::field<"predicate", &data::predicate>, urd::field<"terms", &data::terms>>;
 
          urd::key<lib::formalism::Atom<lib::LiftedTag, F>> key() const noexcept
          {
@@ -305,9 +299,9 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      the builder is assigned (``urd::assign``);
   #. where it keeps something for its repository that is no field of its record (a successor state's parent and its
      changes from it, by which the repository stores it as a difference), those fields of its own, after its record's:
-     ``fields()`` does not name them, so they are neither interned nor bound;
-  #. ``fields()``, as its record's, by member pointers of the builder, and ``identifying_members()`` where its record
-     declares it;
+     ``fields`` does not name them, so they are neither interned nor bound;
+  #. ``using fields``, as its record's, by member pointers of the builder, and ``using identifying_members`` where its
+     record declares it;
   #. public member functions that change it, none ``const`` and none ``static``: a builder is read through its view
      (S3), so a public read on it would be a second place for it;
   #. ``functions()``, where it has public member functions, each listed under its Python name
@@ -335,10 +329,7 @@ stored record's other fields and its key (a state's derived atoms), and a new re
          urd::child<lib::formalism::Predicate<F>, C> predicate;
          std::vector<urd::child<lib::formalism::Term, C>> terms;
 
-         static constexpr auto fields() noexcept
-         {
-             return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"terms", &builder::terms>> {};
-         }
+         using fields = urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"terms", &builder::terms>>;
 
          void clear() noexcept { terms.clear(); }
 
@@ -375,7 +366,7 @@ stored record's other fields and its key (a state's derived atoms), and a new re
   in this order:
 
   #. a private ``self()``, the view: ``static_cast<const V&>(*this)``;
-  #. for each field of ``fields()``, in order, ``<field>()``, which returns
+  #. for each field of ``fields``, in order, ``<field>()``, which returns
      ``self().template member<&urd::record_of<V>::<field>>()``: the field resolved through the view's context;
   #. any further member derived from the fields (whether it is ground, a filtered range), built on the getters above;
   #. ``functions()``, which lists every member beyond ``self()`` and the field getters, and the free functions offered
@@ -498,7 +489,7 @@ stored record's other fields and its key (a state's derived atoms), and a new re
          ``view(context)``, its ``<Name>BuilderView``, bound with it. A repository interns a builder with its children
          (``Repository.insert(builder)``)
 
-  What a view offers in Python is decided where the view is, by ``fields()`` and ``functions()``, never by a ``.def``
+  What a view offers in Python is decided where the view is, by ``fields`` and ``functions()``, never by a ``.def``
   in a binding. A function that takes more than the view (options, a context) is an algorithm over it, bound with
   ``m.def``.
 
@@ -512,7 +503,7 @@ stored record's other fields and its key (a state's derived atoms), and a new re
 
   .. note::
 
-     **Serialization.** A record is serialized (``pyyggdrasil.serialization``) by all its ``fields()``, in order, under
+     **Serialization.** A record is serialized (``pyyggdrasil.serialization``) by all its ``fields``, in order, under
      their names, through a view of any form (index, borrowed, owning, shared) or held as it is: no record leaves a
      field out, the caller selects per table (``register_table(type, name, prefix, fields=..., project=...)``). A type
      that is no record declares ``describe_fields`` beside it (a search's plan, a task), or ``serialize_as`` where it is
@@ -553,17 +544,17 @@ not being trivially copyable, it deletes its copy (S1), and Python reads its fie
   .. rule:: S5
 
   :ruleid:`S5` :decidable:`decidable`
-  **A value, a type that declares** ``fields()`` **and** ``identifying_members()`` **and is no record, is a plain
+  **A value, a type that declares** ``fields`` **and** ``identifying_members`` **and is no record, is a plain
   struct.**
 
   :Name: ``schema-value``
   :Check: ``python -m pybrokkr.rules S5`` (with the compile database of a configured build)
 
   A record is stored (S1 to S4); what is not stored is a value, written as a plain struct, never a ``urd::data<T>``:
-  its data members public, each named by ``fields()``, in order, and ``identifying_members()`` saying which compare
+  its data members public, each named by ``fields``, in order, and ``identifying_members`` saying which compare
   it. A record's field may be a value, and a key of the library's own (one ``urd::resolution`` reads) is one. A type
-  with ``fields()`` alone is printable, not a value. A class with behaviour (private state, member functions) declares
-  no ``fields()`` and is written by a ``fmt::formatter`` of its own. A plain value, the bounds of an interval:
+  with ``fields`` alone is printable, not a value. A class with behaviour (private state, member functions) declares
+  no ``fields`` and is written by a ``fmt::formatter`` of its own. A plain value, the bounds of an interval:
 
   .. code-block:: cpp
 
@@ -577,8 +568,8 @@ not being trivially copyable, it deletes its copy (S1), and Python reads its fie
 
          static constexpr std::string_view name = "Bounds";
 
-         static constexpr auto fields() noexcept { return urd::Fields<urd::field<"lower", &Bounds::lower>, urd::field<"upper", &Bounds::upper>> {}; }
-         static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
+         using fields = urd::Fields<urd::field<"lower", &Bounds::lower>, urd::field<"upper", &Bounds::upper>>;
+         using identifying_members = fields::members;
      };
      }
 

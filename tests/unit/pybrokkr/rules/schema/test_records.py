@@ -47,9 +47,7 @@ struct sorted {};
 struct unique {};
 struct key_part {};
 template<fixed_string Name, auto Member, typename... Properties> struct field {};
-template<typename... Fs> struct Fields {};
-template<typename... Fs> constexpr auto members_of(Fields<Fs...>) noexcept { return 0; }
-template<typename R> constexpr auto cista_members_of() noexcept { return 0; }
+template<typename... Fs> struct Fields { using members = Members<>; };
 template<typename T, typename V> struct view_mixin {};
 template<typename V> using record_of = typename V::record;
 template<typename T, typename C> struct index_view {};
@@ -81,10 +79,7 @@ template<> struct data<lib::Atom> {
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto fields() noexcept {
-        return urd::Fields<urd::field<"predicate", &data::predicate>, urd::field<"objects", &data::objects>> {};
-    }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"predicate", &data::predicate>, urd::field<"objects", &data::objects>>;
     urd::key<lib::Atom> key() const noexcept { return urd::key<lib::Atom>(index); }
 };
 }
@@ -139,9 +134,7 @@ template<> struct data<lib::Span> {
         static_assert(std::is_trivially_copyable_v<data>, "a copyable record is trivially copyable");
         return true;
     }
-    static constexpr auto fields() noexcept
-    { return urd::Fields<urd::field<"first", &data::first>, urd::field<"last", &data::last>> {}; }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"first", &data::first>, urd::field<"last", &data::last>>;
 };
 }
 """
@@ -163,8 +156,7 @@ template<> struct data<lib::Object> {
         static_assert(std::is_trivially_copyable_v<data>, "a copyable record is trivially copyable");
         return true;
     }
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &data::count>> {}; }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"count", &data::count>>;
     urd::key<lib::Object> key() const noexcept { return urd::key<lib::Object>(index); }
 };
 }
@@ -185,8 +177,7 @@ template<> struct data<lib::Cost> {
         static_assert(std::is_trivially_copyable_v<data>, "a copyable record is trivially copyable");
         return true;
     }
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"weight", &data::weight>> {}; }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"weight", &data::weight>>;
     urd::key<lib::Cost> key() const noexcept { return urd::key<lib::Cost>(index); }
 };
 }
@@ -206,8 +197,7 @@ template<> struct data<lib::Term> {
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"objects", &data::objects>> {}; }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"objects", &data::objects>>;
     urd::key<lib::Term> key() const noexcept { return urd::key<lib::Term>(index); }
 };
 }
@@ -311,9 +301,8 @@ void bind_term() {
 // A generic helper over a bare parameter binds no record of its own
 template<typename T> void bind_any_view() { urd::python::bind_view<ViewOf<T>>(0); }
 """
-# Values (S5): Key follows it; Unbound is not bound; Nameless has no name; Inner, nested, declares fields() without
-# auto and does not list one member; Hidden's member is private; Printable has a name and fields() but no
-# identifying_members(): printable, no value.
+# Values (S5): Key follows it; Unbound is not bound; Nameless has no name; Inner, nested, does not list one member;
+# Hidden's member is private; Printable has a name and fields but no identifying_members: printable, no value.
 VALUES = """#pragma once
 #include <string_view>
 #include <urd/elements/flat.hpp>
@@ -322,49 +311,47 @@ struct Key {
     static constexpr std::string_view name = "Key";
     int first;
     int second;
-    static constexpr auto fields() noexcept
-    { return urd::Fields<urd::field<"first", &Key::first>, urd::field<"second", &Key::second>> {}; }
-    static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
+    using fields = urd::Fields<urd::field<"first", &Key::first>, urd::field<"second", &Key::second>>;
+    using identifying_members = fields::members;
 };
 struct Unbound {
     static constexpr std::string_view name = "Unbound";
     int count;
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &Unbound::count>> {}; }
-    static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
+    using fields = urd::Fields<urd::field<"count", &Unbound::count>>;
+    using identifying_members = fields::members;
 };
 struct Nameless {
     int count;
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &Nameless::count>> {}; }
-    static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
+    using fields = urd::Fields<urd::field<"count", &Nameless::count>>;
+    using identifying_members = fields::members;
 };
 struct RowKey {
     static constexpr std::string_view name = "RowKey";
     int relation;
     int row;
-    static constexpr auto fields() noexcept
-    { return urd::Fields<urd::field<"relation", &RowKey::relation>, urd::field<"row", &RowKey::row>> {}; }
-    static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
+    using fields = urd::Fields<urd::field<"relation", &RowKey::relation>, urd::field<"row", &RowKey::row>>;
+    using identifying_members = fields::members;
 };
 struct Printable {
     static constexpr std::string_view name = "Printable";
     int m_count;
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &Printable::m_count>> {}; }
+    using fields = urd::Fields<urd::field<"count", &Printable::m_count>>;
 };
 struct Outer {
     struct Inner {
         static constexpr std::string_view name = "Inner";
         int count;
         int extra;
-        static constexpr urd::Fields<urd::field<"count", &Inner::count>> fields() noexcept { return {}; }
-        static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
+        using fields = urd::Fields<urd::field<"count", &Inner::count>>;
+        using identifying_members = fields::members;
     };
 };
 class Hidden {
     int count;
 public:
     static constexpr std::string_view name = "Hidden";
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &Hidden::count>> {}; }
-    static constexpr auto identifying_members() noexcept { return urd::members_of(fields()); }
+    using fields = urd::Fields<urd::field<"count", &Hidden::count>>;
+    using identifying_members = fields::members;
 };
 }
 // A key reads as what it names: a resolution of its own.
@@ -391,8 +378,7 @@ template<> struct data<lib::Probe> {
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &data::count>> {}; }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"count", &data::count>>;
     urd::key<lib::Probe> key() const noexcept { return urd::key<lib::Probe>(index); }
 };
 }
@@ -466,14 +452,13 @@ public:
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &data::count>> {}; }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"count", &data::count>>;
     int extra() const { return 1; }
 };
 template<> struct data<lib::Shuffled> {
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"count", &data::count>> {}; }
     urd::key<lib::Shuffled> index;
     int count = 0;
+    using fields = urd::Fields<urd::field<"count", &data::count>>;
     data() = default;
     explicit data(int count_) : index(), count(count_) {}
     data(const data& other) = delete;
@@ -481,7 +466,6 @@ template<> struct data<lib::Shuffled> {
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
     urd::key<lib::Shuffled> key() const noexcept { return urd::key<lib::Shuffled>(index); }
 };
 }
@@ -545,7 +529,11 @@ def test_a_record_that_breaks_each_schema(tmp_path: Path) -> None:
     loose = {rule: {each.rule for each in found[rule] if "loose_data" in each.path} for rule in found}
     assert "data<Loose> has 1 constructors, not data() = default and one from the 1 fields" in loose["S1"]
     assert any(each.startswith("data<Loose> declares ['copy constructor deleted'], neither") for each in loose["S1"])
-    assert any("has the functions ['cista_members']" in each for each in loose["S1"])
+    assert "data<Loose> declares the function cista_members" in loose["S1"]
+    assert (
+        "data<Loose> has the lists [], not ['fields', 'identifying_members'] (the optional ones where needed)"
+        in loose["S1"]
+    )
     assert loose["S3"] == {"Loose: has no urd::view_mixin<Loose, V>"}
     assert loose["S4"] == {
         "Loose is not bound with urd::python::bind_data",
@@ -557,30 +545,30 @@ def test_a_record_with_one_field_follows_s1(tmp_path: Path) -> None:
     assert not [each for each in check(*library(tmp_path))["S1"] if "term_data" in each.path]
 
 
-TERM_CISTA = "    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }\n"
+TERM_KEY = "    urd::key<lib::Term> key() const noexcept { return urd::key<lib::Term>(index); }\n"
 
 
 def with_identity(members: str) -> str:
-    """TERM_DATA with identifying_members() naming `members`, before its cista_members()."""
-    identity = f"    static constexpr auto identifying_members() noexcept {{ return {members}; }}\n"
-    declared = TERM_DATA.replace(TERM_CISTA, identity + TERM_CISTA)
+    """TERM_DATA with identifying_members naming `members`, before its key()."""
+    identity = f"    using identifying_members = {members};\n"
+    declared = TERM_DATA.replace(TERM_KEY, identity + TERM_KEY)
     assert declared != TERM_DATA
     return declared
 
 
 def test_a_record_may_be_identified_by_its_index(tmp_path: Path) -> None:
     root, database = library(tmp_path)
-    (root / "include/lib/term_data.hpp").write_text(with_identity("urd::Members<&data::index> {}"))
+    (root / "include/lib/term_data.hpp").write_text(with_identity("urd::Members<&data::index>"))
     assert not [each for each in check(root, database)["S1"] if "term_data" in each.path]
 
 
-@pytest.mark.parametrize("members", ["urd::members_of(fields())", "urd::Members<&data::objects> {}"])
+@pytest.mark.parametrize("members", ["fields::members", "urd::Members<&data::objects>"])
 def test_a_record_identified_by_all_its_fields_names_none(tmp_path: Path, members: str) -> None:
     root, database = library(tmp_path)
     (root / "include/lib/term_data.hpp").write_text(with_identity(members))
     found = [each.rule for each in check(root, database)["S1"] if "term_data" in each.path]
     assert found == [
-        "data<Term> identifying_members() names all its fields: a record that declares none is identified by them"
+        "data<Term> identifying_members names all its fields: a record that declares none is identified by them"
     ]
 
 
@@ -595,7 +583,7 @@ def with_key_part(record: str) -> str:
 
 def test_a_record_may_name_the_fields_its_key_reads(tmp_path: Path) -> None:
     root, database = library(tmp_path)
-    identified = with_identity("urd::Members<&data::index> {}")
+    identified = with_identity("urd::Members<&data::index>")
     (root / "include/lib/term_data.hpp").write_text(with_key_part(identified))
     assert not [each for each in check(root, database)["S1"] if "term_data" in each.path]
 
@@ -604,17 +592,17 @@ def test_a_key_part_does_not_identify_its_record(tmp_path: Path) -> None:
     root, database = library(tmp_path)
     (root / "include/lib/term_data.hpp").write_text(with_key_part(TERM_DATA))
     found = [each.rule for each in check(root, database)["S1"] if "term_data" in each.path]
-    assert found == ["data<Term> fields() promises urd::key_part of ['objects'], which identify it"]
+    assert found == ["data<Term> fields promises urd::key_part of ['objects'], which identify it"]
 
 
-def test_a_record_names_its_cista_members_through_urd(tmp_path: Path) -> None:
+def test_a_record_declares_key_as_its_one_function(tmp_path: Path) -> None:
     root, database = library(tmp_path)
-    by_hand = (
+    listed = (
         "    static constexpr auto cista_members() noexcept { return urd::Members<&data::index, &data::objects> {}; }\n"
     )
-    (root / "include/lib/term_data.hpp").write_text(TERM_DATA.replace(TERM_CISTA, by_hand))
+    (root / "include/lib/term_data.hpp").write_text(TERM_DATA.replace(TERM_KEY, listed + TERM_KEY))
     found = [each.rule for each in check(root, database)["S1"] if "term_data" in each.path]
-    assert found == ["data<Term> cista_members() lists its members by hand, not urd::cista_members_of<data>()"]
+    assert found == ["data<Term> declares the function cista_members"]
 
 
 def test_a_field_may_say_what_its_record_promises_of_it(tmp_path: Path) -> None:
@@ -697,8 +685,7 @@ template<lib::Unary Tag> struct data<lib::Shape<Tag>> {
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto fields() noexcept { return urd::Fields<urd::field<"operand", &data::operand>> {}; }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"operand", &data::operand>>;
     urd::key<lib::Shape<Tag>> key() const noexcept { return urd::key<lib::Shape<Tag>>(index); }
 };
 template<lib::Binary Tag> struct data<lib::Shape<Tag>> {
@@ -713,10 +700,8 @@ template<lib::Binary Tag> struct data<lib::Shape<Tag>> {
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto fields() noexcept
-    { return urd::Fields<urd::field<"left_operand", &data::left_operand>,
-                         urd::field<"right_operand", &data::right_operand>> {}; }
-    static constexpr auto cista_members() noexcept { return urd::cista_members_of<data>(); }
+    using fields = urd::Fields<urd::field<"left_operand", &data::left_operand>,
+                         urd::field<"right_operand", &data::right_operand>>;
     urd::key<lib::Shape<Tag>> key() const noexcept { return urd::key<lib::Shape<Tag>>(index); }
 };
 template<lib::Unary Tag, typename V> struct view_mixin<lib::Shape<Tag>, V> {
@@ -766,8 +751,7 @@ namespace urd {
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto fields() noexcept {{ return urd::Fields<urd::field<"{field}", &data::{field}>> {{}}; }}
-    static constexpr auto cista_members() noexcept {{ return urd::cista_members_of<data>(); }}
+    using fields = urd::Fields<urd::field<"{field}", &data::{field}>>;
     urd::key<lib::{ns}::Thing> key() const noexcept {{ return urd::key<lib::{ns}::Thing>(index); }}
 }};
 template<typename V> struct view_mixin<lib::{ns}::Thing, V> {{
@@ -787,8 +771,7 @@ public:
     data(data&& other) = default;
     data& operator=(data&& other) = default;
     ~data() = default;
-    static constexpr auto fields() noexcept {{ return urd::Fields<urd::field<"{field}", &data::{field}>> {{}}; }}
-    static constexpr auto cista_members() noexcept {{ return urd::cista_members_of<data>(); }}
+    using fields = urd::Fields<urd::field<"{field}", &data::{field}>>;
     urd::key<lib::{ns}::Thing> key() const noexcept {{ return urd::key<lib::{ns}::Thing>(index); }}
 }};
 template<typename V> struct view_mixin<lib::{ns}::Thing, V> {{
@@ -879,21 +862,21 @@ def test_forwarders_are_found_in_any_spelling(tmp_path: Path) -> None:
 
 def test_a_record_written_as_a_class_is_a_record(tmp_path: Path) -> None:
     found = {each.rule for each in check(*library(tmp_path))["S1"] if "classy_data" in each.path}
-    assert any(each.startswith("data<Classy> has the functions") for each in found)
+    assert "data<Classy> declares the function extra" in found
 
 
 def test_a_record_has_its_blocks_in_order(tmp_path: Path) -> None:
     found = {each.rule for each in check(*library(tmp_path))["S1"] if "classy_data" in each.path}
-    assert "data<Shuffled> declares the index (index) after fields()" in found
+    assert "data<Shuffled> declares a constructor (data) after fields" in found
 
 
 def test_a_value_is_a_plain_struct(tmp_path: Path) -> None:
     rules = {each.rule for each in check(*library(tmp_path))["S5"]}
     assert not any("lib::Key " in rule or "RowKey" in rule for rule in rules), rules
-    # nested, fields() without auto
-    assert "value lib::Outer::Inner fields() names ['count'], not its data members ['count', 'extra']" in rules
+    # nested
+    assert "value lib::Outer::Inner fields names ['count'], not its data members ['count', 'extra']" in rules
     assert "value lib::Hidden has the data member count private: a value is a plain struct" in rules
-    assert not any("Printable" in rule for rule in rules)  # printable (name, fields()), no value
+    assert not any("Printable" in rule for rule in rules)  # printable (name, fields), no value
     assert not any("bind_value" in rule for rule in rules)
 
 
@@ -1157,8 +1140,8 @@ def test_a_builder_that_follows_s2_has_no_findings(tmp_path: Path) -> None:
     urd::child<lib::Predicate, C> predicate;
     std::vector<std::uint32_t> objects;
     void clear() {}
-    static constexpr auto fields() noexcept
-    { return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {}; }
+    using fields =
+        urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>>;
     template<typename V> void add(V value) {}
     static constexpr auto functions() noexcept
     {
@@ -1174,7 +1157,7 @@ private:
 
 @pytest.mark.parametrize(("own", "found"), [("after", False), ("between", True)])
 def test_a_builder_keeps_fields_of_its_own_after_its_records(tmp_path: Path, own: str, found: bool) -> None:
-    # A field fields() does not name, after the record's (what it keeps for its repository), is its own; one between
+    # A field fields does not name, after the record's (what it keeps for its repository), is its own; one between
     # them is not.
     parent = "    std::uint32_t parent;\n"
     root, database = library(tmp_path)
@@ -1184,10 +1167,8 @@ def test_a_builder_keeps_fields_of_its_own_after_its_records(tmp_path: Path, own
         + (parent if own == "between" else "")
         + "    std::vector<std::uint32_t> objects;\n"
         + (parent if own == "after" else "")
-        + """    static constexpr auto fields() noexcept
-    {
-        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {};
-    }""",
+        + """    using fields =
+        urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>>;""",
     )
     assert bool([each for each in check(root, database)["S2"] if "atom_builder" in each.path]) == found
 
@@ -1200,10 +1181,8 @@ def test_a_builder_field_with_a_default_member_initializer(tmp_path: Path, initi
         f"""    urd::key<lib::Atom> index;
     urd::child<lib::Predicate, C> predicate;
     std::uint32_t objects {initializer};
-    static constexpr auto fields() noexcept
-    {{
-        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {{}};
-    }}""",
+    using fields =
+        urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>>;""",
     )
     found = {each.rule for each in check(root, database)["S2"] if "atom_builder" in each.path}
     message = "builder<lib::Atom> has the field {} with a default member initializer: a builder's fields start at their"
@@ -1218,10 +1197,8 @@ def test_a_builder_field_value_initialized(tmp_path: Path) -> None:
         """    urd::key<lib::Atom> index;
     urd::child<lib::Predicate, C> predicate;
     std::uint32_t objects {};
-    static constexpr auto fields() noexcept
-    {
-        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {};
-    }""",
+    using fields =
+        urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>>;""",
     )
     found = [each.rule for each in check(root, database)["S2"] if "atom_builder" in each.path]
     assert not [each for each in found if "default member initializer" in each]
@@ -1251,10 +1228,8 @@ def test_a_builder_that_breaks_s2(tmp_path: Path) -> None:
     bool empty() const { return true; }
     static int helper() { return 0; }
     void reset() {}
-    static constexpr auto fields() noexcept
-    {
-        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {};
-    }""",
+    using fields =
+        urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>>;""",
     )
     found = {each.rule for each in check(root, database)["S2"] if "atom_builder" in each.path}
     builder = "builder<lib::Atom>"
@@ -1289,7 +1264,7 @@ namespace lib {{ struct Plan {{ using storage = {storage}; }}; }}
 namespace urd {{
 template<typename C> struct builder<lib::Plan, C> {{
     {field}
-    static constexpr auto fields() noexcept {{ return urd::Fields<urd::field<"atom", &builder::atom>> {{}}; }}
+    using fields = urd::Fields<urd::field<"atom", &builder::atom>>;
 }};
 }}
 """
@@ -1350,10 +1325,8 @@ def test_a_builder_not_bound_with_bind_builder_is_reported(tmp_path: Path) -> No
         """    urd::key<lib::Atom> index;
     urd::child<lib::Predicate, C> predicate;
     std::vector<std::uint32_t> objects;
-    static constexpr auto fields() noexcept
-    {
-        return urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>> {};
-    }""",
+    using fields =
+        urd::Fields<urd::field<"predicate", &builder::predicate>, urd::field<"objects", &builder::objects>>;""",
     )
     found = [each.rule for each in check(root, database)["S4"] if "atom_builder" in each.path]
     assert any(each.endswith("is not bound with urd::python::bind_builder") for each in found), found
