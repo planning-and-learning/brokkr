@@ -2118,8 +2118,9 @@ def any_context(text: str) -> str:
     return f"{name}<{','.join(given)}>" if given else name
 
 
-# A type a trait computes (``typename choice_of<T, E>::type``): which one it is, only the compiler knows.
-TRAIT = re.compile(r"\btypename|::template\b|::type\b")
+# A type a trait computes (``typename choice_of<T, E>::type``), or an alias chooses (``std::conditional_t``,
+# ``boost::mp11::mp_eval_if_c``): which one it is, only the compiler knows.
+TRAIT = re.compile(r"\btypename|::template\b|::type\b|\bconditional_t\b|\bmp_eval_if(?:_c|_q)?\b|\bmp_if(?:_c)?\b")
 
 
 def untagged(text: str) -> str:

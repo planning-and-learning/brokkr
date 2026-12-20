@@ -1343,6 +1343,8 @@ def test_a_value_with_no_children_has_no_view_of_its_own(tmp_path: Path) -> None
     [
         ("typename choice_of<T,E>::type", True),
         ("urd::flat_vector<typename lib::of<T>::type>", True),
+        ("boost::mp11::mp_eval_if_c<!InternedKind<K>,data<K>,key,K>", True),
+        ("std::conditional_t<B,urd::key<K>,urd::data<K>>", True),
         ("urd::index<lib::Typed>", False),
     ],
 )
