@@ -32,7 +32,7 @@ pytyr, pyrunir). A provider wheel bundles its native library, headers and export
 
 ```toml
 [build-system]
-requires = ["scikit-build-core>=1.0.3,<2", "pybrokkr>=0.4.0,<0.5", "pyyggdrasil>=0.15.0,<0.16"]
+requires = ["scikit-build-core>=1.0.3,<2", "pybrokkr>=0.5.0,<0.6", "pyyggdrasil>=0.18.0,<0.19"]
 build-backend = "mypkg_build_backend"
 backend-path = ["python"]
 ```
