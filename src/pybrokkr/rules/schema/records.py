@@ -323,7 +323,7 @@ def in_urd(cursor: ci.Cursor, name: str) -> bool:
     )
 
 
-# The special members every record declares, in order (S1): it is moved, never copied.
+# The special members of a record that is moved, never copied, and does not derive from urd::move_only, in order (S1).
 MOVE_ONLY = [
     "copy constructor deleted",
     "copy assignment deleted",
@@ -333,15 +333,25 @@ MOVE_ONLY = [
 ]
 
 
-def copy_findings(special: list[ci.Cursor], copyable: list[ci.Cursor]) -> list[str]:
-    """What S1 does not allow of how a record is copied: the five (move-only), or copyable() with its check."""
+def copy_findings(special: list[ci.Cursor], copyable: list[ci.Cursor], *, move_only: bool) -> list[str]:
+    """What S1 does not allow of how a record is copied: moved only, or copyable() with its check.
+
+    A record is moved only by its base urd::move_only (`move_only`), or by the five special members it declares.
+    """
     forms = [form(each) for each in special]
+    if move_only:
+        both = [*forms, *(["copyable()"] if copyable else [])]
+        return [f"derives from urd::move_only and declares {both}"] if both else []
     if copyable:
         text = " ".join(words(copyable[0]))
         checked = "static_assert ( std :: is_trivially_copyable_v < data >" in text and "return true ;" in text
         found = [] if checked else ["declares copyable() without static_assert(std::is_trivially_copyable_v<data>, …)"]
         return found + ([f"declares copyable() and {forms}"] if special else [])
-    return [] if forms == MOVE_ONLY else [f"declares {forms}, neither {MOVE_ONLY} nor copyable()"]
+    return (
+        []
+        if forms == MOVE_ONLY
+        else [f"declares {forms}, neither {MOVE_ONLY} nor copyable(), nor is it a urd::move_only"]
+    )
 
 
 def is_special(cursor: ci.Cursor) -> bool:
@@ -450,9 +460,10 @@ def record_findings(cursor: ci.Cursor) -> tuple[Record, list[str]]:
     tag = tag_of(cursor.displayname or cursor.type.spelling, "data")
     say: list[str] = []
     members = [each for each in cursor.get_children() if each.kind not in ARGUMENTS]
-    kinds = [each.kind for each in members]
-    if ci.CursorKind.CXX_BASE_SPECIFIER in kinds:
-        say.append("has a base class")
+    bases = [each.type.get_canonical().spelling for each in members if each.kind == ci.CursorKind.CXX_BASE_SPECIFIER]
+    move_only = bases == ["urd::move_only"]
+    if bases and not move_only:
+        say.append("has a base class, not urd::move_only alone")
     fields = [each for each in members if each.kind == ci.CursorKind.FIELD_DECL]
     special = [each for each in members if is_special(each)]
     constructors = [each for each in members if each.kind == ci.CursorKind.CONSTRUCTOR and each not in special]
@@ -479,7 +490,7 @@ def record_findings(cursor: ci.Cursor) -> tuple[Record, list[str]]:
         say.append(f"has {len(constructors)} constructors, not data() = default and one from the {len(names)} fields")
     copyable = [each for each in methods if each.spelling == "copyable"]
     methods = [each for each in methods if each.spelling != "copyable"]
-    say.extend(copy_findings(special, copyable))
+    say.extend(copy_findings(special, copyable, move_only=move_only))
     # A record with an index returns its whole key, last: key(), urd's one way to read it (its index, after the parts
     # that select its store: a row's relation). One without an index has no key.
     keyed = bool(methods) and methods[-1].spelling == "key"
@@ -540,8 +551,7 @@ class Mixin:
     # A held form's mixin (of data<T> or builder<T>) that inherits the tag's own (view_mixin<T, V>): its field getters
     # are its base's
     inherits: bool = False
-    # What S3 does not allow of it whatever records it serves: its members' kinds, access and order, its bases, its
-    # members that only forward
+    # What S3 does not allow of it whatever records it serves: its members' kinds, access and order, its bases
     own: tuple[str, ...] = ()
     # The member functions functions() is to list, each by its name and key_of: every one but self() and functions()
     # and the member templates whose template arguments their callers write (get<FluentTag>(), C++'s alone)
@@ -559,69 +569,6 @@ def view_parameter(spelling: str) -> str:
         if depth == 0 and char == ",":
             last = position + 1
     return inner[last:].strip()
-
-
-CHAIN = re.compile(r"\*?(?:(\w+)\(\)\.)*(\w+)\(\)")
-# The standard's customization points a range offers as members too (std::ranges::size(e), std::size(e): e.size())
-MEMBER_FORMS = re.compile(r"(?:std::)?(?:ranges::)?(size|ssize|empty|begin|end|cbegin|cend|data)\((.+)\)")
-
-
-def unwrapped(text: str) -> str:
-    """`text` without the parentheses that enclose all of it."""
-    while text.startswith("(") and text.endswith(")"):
-        depth = 0
-        for position, char in enumerate(text):
-            depth += {"(": 1, ")": -1}.get(char, 0)
-            if depth == 0 and position < len(text) - 1:
-                return text
-        text = text[1:-1]
-    return text
-
-
-def returned(body: list[str], receivers: tuple[str, ...]) -> str:
-    """The chain of calls a body of tokens `body` returns, written without spaces; "" where it returns none.
-
-    ``this->``, parentheses around it, and one local variable it is held in first (``auto s = symbol(); return
-    s.name();``) are left out, as is a leading receiver of `receivers` (the view a free function takes); a standard
-    customization point over it is its member (``std::ranges::size(values())`` is ``values().size()``).
-    """
-    text = "".join(body).replace("this->", "")
-    local = re.fullmatch(r"(?:const)?auto&{0,2}(\w+)=(.+?);return\1\.(.+);", text)
-    if local:
-        text = f"return{local[2]}.{local[3]};"
-    if not text.startswith("return") or not text.endswith(";"):
-        return ""
-    chain = unwrapped(text[len("return") : -1])
-    # A standard customization point over a chain is the chain's own member: std::ranges::size(e) is e.size().
-    member = MEMBER_FORMS.fullmatch(chain)
-    if member:
-        chain = f"{unwrapped(member[2])}.{member[1]}()"
-    for receiver in receivers:
-        if chain.startswith(f"{receiver}."):
-            chain = chain[len(receiver) + 1 :]
-    return chain if CHAIN.fullmatch(chain) else ""
-
-
-def forwarding(name: str, words: list[str], receivers: tuple[str, ...] = ()) -> str:
-    """What S3 does not allow of the function `name` with the tokens `words`: that it only forwards; or empty.
-
-    It forwards where its body is a single ``return`` of a chain of calls without arguments
-    (``symbol().name()``, ``self().context()``) whose last call has its own name, or that is one call on the
-    view itself (an alias of a member it has). `receivers` names the view where a free function takes it.
-    """
-    if "{" not in words or words[-1] != "}":
-        return ""
-    chain = returned(words[words.index("{") + 1 : -1], receivers)
-    if not chain:
-        return ""
-    calls = re.findall(r"(\w+)\(\)", chain)
-    if calls and calls[0] == "self":
-        calls = calls[1:]
-    if calls and calls[-1] == name:
-        return f"{name}() forwards to {chain}, which has its name: its callers read that path"
-    if len(calls) == 1:
-        return f"{name}() is an alias of {calls[0]}() of the view: its callers call that"
-    return ""
 
 
 EXPRESSION_WRAPPERS = {ci.CursorKind.UNEXPOSED_EXPR, ci.CursorKind.PAREN_EXPR}
@@ -806,15 +753,26 @@ def argument_findings(entries: list[Entry]) -> list[str]:
 
 def parameter_names(function: ci.Cursor) -> list[str]:
     """The names of the parameters of `function` beside its view: a member's all, a free function's but its first."""
-    parameters = [each.spelling for each in function.get_children() if each.kind == ci.CursorKind.PARM_DECL]
+    # The children hold a requires clause's own parameters too: a function's arguments are its own alone. Those of a
+    # template libclang does not give.
+    template = function.kind == ci.CursorKind.FUNCTION_TEMPLATE
+    taken = function.get_children() if template else function.get_arguments()
+    parameters = [each.spelling for each in taken if each.kind == ci.CursorKind.PARM_DECL]
     parent = function.semantic_parent
     return parameters if parent is not None and parent.kind in VALUE_KINDS else parameters[1:]
 
 
 def deduces(template: ci.Cursor) -> bool:
-    """Whether the member template `template` deduces a template argument from its parameters (``f(auto)``)."""
+    """Whether the member template `template` deduces a template argument from its parameters (``f(auto)``).
+
+    One given a kind as an argument (an unnamed parameter of a template parameter's type, ``literals(F /*kind*/)``) is
+    told which by its callers, as ``literals<F>()`` is: it deduces nothing.
+    """
     parameters = [each.spelling for each in template.get_children() if each.kind in TEMPLATE_PARAMETERS]
-    types = [each.type.spelling for each in template.get_children() if each.kind == ci.CursorKind.PARM_DECL]
+    taken = [each for each in template.get_children() if each.kind == ci.CursorKind.PARM_DECL]
+    if any(not each.spelling and each.type.spelling in parameters for each in taken):
+        return False
+    types = [each.type.spelling for each in taken]
     return any(re.search(rf"\b(?:auto|{'|'.join(map(re.escape, parameters)) or 'auto'})\b", each) for each in types)
 
 
@@ -830,8 +788,8 @@ def allowed_base(spelling: str, *, held: bool) -> bool:
 def shape_findings(cursor: ci.Cursor, *, held: bool) -> list[str]:
     """What S3 does not allow of the members of the mixin `cursor` whatever it serves: their kinds, access and order.
 
-    A mixin declares member functions alone: ``self()`` first and private, every other one public, ``functions()``
-    last; it has no base but, a held form's, its tag's mixin.
+    A mixin declares member functions alone: ``self()``, where it has one, first and private, every other one public,
+    ``functions()`` last; it has no base but, a held form's, its tag's mixin.
     """
     found: list[str] = []
     members: list[ci.Cursor] = []
@@ -847,7 +805,7 @@ def shape_findings(cursor: ci.Cursor, *, held: bool) -> list[str]:
         else:
             members.append(each)
     names = [each.spelling for each in members]
-    if names and names[0] != "self" and not held:
+    if "self" in names and names[0] != "self" and not held:
         found.append(f"starts with {names[0]}(), not self()")
     for each in members:
         private = each.access_specifier != ci.AccessSpecifier.PUBLIC
@@ -903,7 +861,6 @@ def mixin_of(cursor: ci.Cursor, file: str) -> Mixin:
     own = shape_findings(cursor, held=held)
     if reads:
         own.append(f"reads record() of its view {reads} times, not through member<>")
-    own += [what for each in functions if each.spelling != "self" if (what := forwarding(each.spelling, words(each)))]
     members = tuple(
         (each.spelling, key_of(each))
         for each in functions
@@ -938,7 +895,7 @@ def free_findings(function: ci.Cursor) -> list[str]:
     """What S3 does not allow of the free function `function` a functions() lists.
 
     That is a parameter beside the view (a function of a view takes it alone: one that takes more is an algorithm over
-    it, bound with m.def), forwarding, or reading record().
+    it, bound with m.def), or reading record().
     """
     definition = function.get_definition() or function
     parameters = [each for each in definition.get_children() if each.kind == ci.CursorKind.PARM_DECL]
@@ -950,10 +907,9 @@ def free_findings(function: ci.Cursor) -> list[str]:
         ]
     view = parameters[0]
     named_type = re.sub(r"\b(?:const|volatile)\b|[&*\s]", "", view.type.spelling)
-    found = [what] if (what := forwarding(definition.spelling, words(definition), (view.spelling,))) else []
     if reads := data_reads(definition, named_type, view):
-        found.append(f"{definition.spelling}() reads record() of its view {reads} times, not through member<>")
-    return found
+        return [f"{definition.spelling}() reads record() of its view {reads} times, not through member<>"]
+    return []
 
 
 def split_template(spelling: str) -> tuple[str, list[str]]:
@@ -1015,7 +971,7 @@ def reads_field(mixin: Mixin, getter: str, name: str) -> bool:
 def mixin_findings(mixin: Mixin, record: Record) -> list[str]:
     """What S3 does not allow of `mixin`, one of the view mixins of `record` (its own or a generic one).
 
-    It has ``self()`` first, a getter per field of the record, in field order, each reading its field. That the field
+    It has a getter per field of the record, in field order, each reading its field. That the field
     getters of every record a mixin serves stand before its other members is order_findings'.
     """
     getters = list(record.fields)
@@ -1039,9 +995,10 @@ def mixin_findings(mixin: Mixin, record: Record) -> list[str]:
 def listing_findings(mixin: Mixin, records: list[Record]) -> list[str]:
     """What S3 does not allow of the functions of `mixin`, which serves `records`.
 
-    That is a member beyond ``self()`` and their field getters that its ``functions()`` does not list.
+    That is a member beyond ``self()`` and their field getters that its ``functions()`` does not list. ``begin()`` and
+    ``end()`` make the view a range, which Python has as a sequence (urd's bind_view), not as functions.
     """
-    getters = {name for record in records for name in record.fields}
+    getters = {name for record in records for name in record.fields} | {"begin", "end"}
     unlisted = [name for name, key in mixin.members if name not in getters and key not in mixin.listed]
     return [f"{mixin.qualified}: view_mixin members {unlisted} are not listed in functions()"] if unlisted else []
 
@@ -1049,8 +1006,8 @@ def listing_findings(mixin: Mixin, records: list[Record]) -> list[str]:
 def order_findings(mixin: Mixin, records: list[Record]) -> list[str]:
     """What S3 does not allow of the order of `mixin`, which serves `records`.
 
-    After ``self()`` come the field getters of all of them, before every other member: one strict order, of a mixin of
-    one record or a generic one.
+    The field getters of all of them come first (after ``self()``), before every other member: one strict order, of a
+    mixin of one record or a generic one.
     """
     getters = {name for record in records for name in record.fields}
     members = [each for each in mixin.methods if each != "self"]
@@ -1998,9 +1955,40 @@ def builder_findings(cursor: ci.Cursor, file: str) -> tuple[Builder, list[str]]:
     return Builder(qualified, header, tuple(names), tuple(types), indexed, file, cursor.location.line, context), say
 
 
+# urd's short names of its Stores (urd/store_decl.hpp): the kind each stands for, and how many types the kind takes.
+SHORT_STORES = {
+    "Set": 1,
+    "Map": 2,
+    "Multiset": 1,
+    "Sequence": 1,
+    "Queue": 1,
+    "Pool": 1,
+    "Slots": 1,
+    "Partition": 1,
+    "Graph": 1,
+}
+
+
+def spelled_out(text: str) -> str:
+    """The type `text` with urd's short names of its Stores spelled out.
+
+    ``urd::Sequence<T,Tags...>`` is ``urd::Store<urd::sequence<T>,Tags...>``.
+    """
+    name, given = arguments(text)
+    given = [spelled_out(each) for each in given]
+    short = name.removeprefix("::").removeprefix("urd::")
+    taken = SHORT_STORES.get(short, 0) if name != short else 0
+    if taken and len(given) >= taken:
+        name, given = "urd::Store", [f"urd::{short.lower()}<{','.join(given[:taken])}>", *given[taken:]]
+    return f"{name}<{','.join(given)}>" if given else name
+
+
 def bare(text: str) -> str:
-    """A type as written (normalized) without its namespaces: ``vector<child<Term,C>>``, as S2 compares types."""
-    return re.sub(r"(?:\b\w+)?::(?=\w)", "", text)
+    """A type as written (normalized) without its namespaces: ``vector<child<Term,C>>``, as S2 compares types.
+
+    A Store by its short name is the Store it stands for (spelled_out).
+    """
+    return re.sub(r"(?:\b\w+)?::(?=\w)", "", spelled_out(text))
 
 
 def arguments(text: str) -> tuple[str, list[str]]:

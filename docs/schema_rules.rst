@@ -206,8 +206,9 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      (Values);
   #. the fields, data members of any type that urd can store as bytes;
   #. ``data() = default;`` and the constructor from the fields in order, which leaves ``index`` empty;
-  #. either the copy deleted and the move and the destructor defaulted, as in the example, so that a copy that would
-     cost the record's size is a compile error; or, for a trivially copyable record (indices and numbers only), its
+  #. where it is not trivially copyable, nothing: it derives from ``urd::move_only``, its one base, as in the example, so
+     that a copy that would cost the record's size is a compile error (a record without that base deletes the copy and
+     defaults the move and the destructor itself); or, for a trivially copyable record (indices and numbers only), its
      declaration that it is copied, which the compiler checks:
 
      .. code-block:: cpp
@@ -242,7 +243,7 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      namespace urd
      {
      template<lib::formalism::FactKind F>
-     struct data<lib::formalism::Atom<lib::LiftedTag, F>>
+     struct data<lib::formalism::Atom<lib::LiftedTag, F>> : urd::move_only
      {
          urd::key<lib::formalism::Atom<lib::LiftedTag, F>> index;
          urd::index<lib::formalism::Predicate<F>> predicate;
@@ -251,11 +252,6 @@ stored record's other fields and its key (a state's derived atoms), and a new re
          data() = default;
          data(urd::index<lib::formalism::Predicate<F>> predicate_, urd::flat_vector<urd::index<lib::formalism::Term>> terms_) :
              index(), predicate(predicate_), terms(std::move(terms_)) {}
-         data(const data& other) = delete;
-         data& operator=(const data& other) = delete;
-         data(data&& other) = default;
-         data& operator=(data&& other) = default;
-         ~data() = default;
 
          using fields = urd::Fields<urd::field<"predicate", &data::predicate>, urd::field<"terms", &data::terms>>;
 
@@ -290,7 +286,8 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      with no record (no ``urd::data<U>``, as a key part numbering what is not stored) itself, urd's flat containers std's (a ``flat_vector`` a ``std::vector``, a
      ``flat_optional`` a ``std::optional``) of counterparts, a flat Store (``urd::Store<urd::sequence<E>, urd::flat>``) a
      Store of counterparts (``urd::Store<urd::sequence<E'>>``, with whatever tags the builder needs, or a ``set`` or
-     ``multiset`` Store of them for a sorted list), anything else stays as it is, or is a type the record's
+     ``multiset`` Store of them for a sorted list; ``urd::Sequence<E, urd::flat>`` and urd's other short names are read
+     as the Stores they stand for), anything else stays as it is, or is a type the record's
      field is assigned from (``operator=(const X&)``, as a state's bits are from their dense set). ``Context`` is the repository that holds ``U``'s records (``C`` for the
      record's own); the library's aliases are read through, an alias inside the builder is not (below). A field whose
      record type a trait or a template parameter's member computes (``typename choice_of<T, E>::type``,
@@ -365,19 +362,21 @@ stored record's other fields and its key (a state's derived atoms), and a new re
   ``builder<T, C>``) take their accessors from the specialization ``urd::view_mixin<T, V>`` of its tag. Each mixin has,
   in this order:
 
-  #. a private ``self()``, the view: ``static_cast<const V&>(*this)``;
+  #. where a function of it needs the view itself, a private ``self()``: ``static_cast<const V&>(*this)``;
   #. for each field of ``fields``, in order, ``<field>()``, which returns
-     ``self().template member<&urd::record_of<V>::<field>>()``: the field resolved through the view's context;
+     ``member<&record_of<V>::<field>>(*this)``: the field resolved through the view's context;
   #. any further member derived from the fields (whether it is ground, a filtered range), built on the getters above;
   #. ``functions()``, which lists every member beyond ``self()`` and the field getters, and the free functions offered
      with the view, each under its Python name with an ``urd::arg`` per further parameter
      (``urd::function<"value", &view_mixin::value, urd::arg<"column">>``). A member template whose template arguments
-     its callers write (``get<FluentTag>()``) is C++'s alone and not listed.
+     its callers write (``get<FluentTag>()``), or that is given a kind as an argument (an unnamed parameter,
+     ``literals(F /*kind*/)``), is C++'s alone and not listed; nor are ``begin()`` and ``end()``, which make the view a
+     range: Python has it as a sequence.
 
   A mixin declares member functions only (no data member, alias, nested type or using-declaration), has no base but its
   tag's mixin (a held form's mixin may inherit it), and never calls ``record()``, which would bypass the resolution
-  ``member<>`` does and tie the view to how the record is laid out. A function derives something new: none only
-  forwards a path of getters its callers could read themselves (``name()`` as ``symbol().name()``).
+  ``member<>`` does and tie the view to how the record is laid out. A function may forward to a getter of what the view
+  holds (``objects()`` as ``row().objects()``), where that spares its callers the path.
 
   A family of tags has a mixin per record specialization, or one generic mixin over its own parameters that serves
   several (``view_mixin<Atom<T, F>, V>`` serves the lifted and the ground atoms). The lifted atoms' mixin, with a
@@ -391,12 +390,8 @@ stored record's other fields and its key (a state's derived atoms), and a new re
      template<lib::formalism::FactKind F, typename V>
      struct view_mixin<lib::formalism::Atom<lib::LiftedTag, F>, V>
      {
-     private:
-         const V& self() const noexcept { return static_cast<const V&>(*this); }
-
-     public:
-         auto predicate() const noexcept { return self().template member<&urd::record_of<V>::predicate>(); }
-         auto terms() const noexcept { return self().template member<&urd::record_of<V>::terms>(); }
+         auto predicate() const noexcept { return member<&record_of<V>::predicate>(*this); }
+         auto terms() const noexcept { return member<&record_of<V>::terms>(*this); }
 
          // Derived: whether none of its terms is a variable.
          bool is_ground() const noexcept

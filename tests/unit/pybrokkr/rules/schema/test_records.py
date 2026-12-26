@@ -21,10 +21,10 @@ from pybrokkr.rules.schema.records import (
     binds,
     check,
     counterpart,
-    forwarding,
     labeled,
     parameters_of,
     record_binding_findings,
+    spelled_out,
     untagged,
 )
 
@@ -45,11 +45,13 @@ template<std::size_t N> struct fixed_string {
 };
 struct sorted {};
 struct unique {};
+struct move_only {};
 struct key_part {};
 template<fixed_string Name, auto Member, typename... Properties> struct field {};
 template<typename... Fs> struct Fields { using members = Members<>; };
 template<typename T, typename V> struct view_mixin {};
 template<typename V> using record_of = typename V::record;
+template<auto Member, typename M> auto member(const M& mixin);
 template<typename T, typename C> struct index_view {};
 template<fixed_string Name> struct arg {};
 template<fixed_string Name, auto Function, typename... Args> struct function {};
@@ -360,8 +362,8 @@ template<> struct urd::resolution<lib::RowKey> {};
 """
 # A record of S1's form, and a mixin that breaks S3 in every way it can: a base, a public self(), members that are no
 # functions, record() read through a variable, a deduced member template and an overload not listed, a member listed
-# only in a comment, a forwarder, a member after functions(). Its held form's mixin reads record() and lists nothing.
-# Free functions listed: one forwards, one reads record().
+# only in a comment, a member after functions(). Its held form's mixin reads record() and lists nothing.
+# Free functions listed: one reads record().
 PROBE = """#pragma once
 #include "lib/declarations.hpp"
 #include <urd/elements/flat.hpp>
@@ -539,6 +541,65 @@ def test_a_record_that_breaks_each_schema(tmp_path: Path) -> None:
         "Loose is not bound with urd::python::bind_data",
         "Loose holds its index, not bound with urd::python::bind_index",
     }
+
+
+MOVED = """    data(const data& other) = delete;
+    data& operator=(const data& other) = delete;
+    data(data&& other) = default;
+    data& operator=(data&& other) = default;
+    ~data() = default;
+"""
+
+
+@pytest.mark.parametrize(
+    ("base", "special", "found"),
+    [
+        ("urd::move_only", "", None),
+        ("urd::move_only", MOVED, "derives from urd::move_only and declares ['copy constructor deleted'"),
+        ("urd::sorted", MOVED, "has a base class, not urd::move_only alone"),
+    ],
+)
+def test_a_record_may_derive_from_move_only(tmp_path: Path, base: str, special: str, found: str | None) -> None:
+    root, database = library(tmp_path)
+    header = root / "include/lib/atom_data.hpp"
+    text = header.read_text()
+    assert MOVED in text
+    header.write_text(
+        text.replace("struct data<lib::Atom> {", f"struct data<lib::Atom> : {base} {{").replace(MOVED, special)
+    )
+    rules = [each.rule for each in check(root, database)["S1"] if "atom_data" in each.path]
+    assert any(found in each for each in rules) if found else not rules, rules
+
+
+def test_a_mixin_needs_no_self_and_lists_no_range_members_or_getters_by_kind(tmp_path: Path) -> None:
+    root, database = library(tmp_path)
+    header = root / "include/lib/atom_view.hpp"
+    text = header.read_text()
+    held = "private:\n    const V& self() const noexcept { return static_cast<const V&>(*this); }\npublic:\n"
+    assert held in text
+    text = text.replace(held, "").replace(
+        "self().template member<&urd::record_of<V>::", "urd::member<&urd::record_of<V>::"
+    )
+    text = text.replace(">(); }", ">(*this); }")
+    more = """    auto begin() const { return objects().begin(); }
+    auto end() const { return objects().end(); }
+    template<typename F> auto literals(F /*kind*/) const { return objects(); }
+"""
+    header.write_text(text.replace("    // Derived from", more + "    // Derived from"))
+    assert not [each for each in check(root, database)["S3"] if "atom_view" in each.path]
+    header.write_text(header.read_text().replace("F /*kind*/", "F value"))
+    check.cache_clear()
+    assert any("['literals'] are not listed" in each.rule for each in check(root, database)["S3"])
+
+
+def test_a_requires_clause_names_no_parameter_of_its_function(tmp_path: Path) -> None:
+    root, database = library(tmp_path)
+    header = root / "include/lib/atom_view.hpp"
+    old = "auto arity() const noexcept {"
+    text = header.read_text()
+    assert old in text
+    header.write_text(text.replace(old, "auto arity() const noexcept requires requires(const V& view) { view.x(); } {"))
+    assert not [each for each in check(root, database)["S3"] if "atom_view" in each.path]
 
 
 def test_a_record_with_one_field_follows_s1(tmp_path: Path) -> None:
@@ -852,12 +913,8 @@ def test_a_mixin_lists_every_member_but_explicit_templates(tmp_path: Path) -> No
     assert held == ["lib::Probe: view_mixin members ['stored'] are not listed in functions()"]
 
 
-def test_forwarders_are_found_in_any_spelling(tmp_path: Path) -> None:
-    found = probe_findings(tmp_path)
-    assert "label() is an alias of count() of the view: its callers call that" in {
-        each.removeprefix("lib::Probe: ") for each in found
-    }
-    assert "counted() is an alias of count() of the view: its callers call that" in found
+def test_a_function_of_a_view_may_forward(tmp_path: Path) -> None:
+    assert not {each for each in probe_findings(tmp_path) if "label()" in each or "counted()" in each}
 
 
 def test_a_record_written_as_a_class_is_a_record(tmp_path: Path) -> None:
@@ -1089,28 +1146,6 @@ def test_a_family_is_bound_by_a_member() -> None:
     assert binds(Record("Atom", [], 0), "Atom")
 
 
-@pytest.mark.parametrize(
-    ("name", "body", "forwards"),
-    [
-        ("name", "return symbol ( ) . name ( ) ;", True),
-        ("get_state_repository", "return self ( ) . context ( ) ;", True),
-        ("get_task", "return * self ( ) . context ( ) . get_task ( ) ;", True),
-        ("get_entry_module", "return get_module ( ) ;", True),
-        ("predicate", "return row ( ) . relation ( ) ;", False),
-        ("arity", "return terms ( ) . size ( ) ;", False),
-        ("size", "return std :: ranges :: size ( self ( ) . values ( ) ) ;", True),
-        ("empty", "return std :: empty ( rows ( ) ) ;", True),
-        ("size", "return ranges :: size ( rows ( ) ) ;", True),
-        ("arity", "return std :: ranges :: size ( self ( ) . columns ( ) ) ;", False),
-        ("terms", "return self ( ) . template member < & urd :: record_of < V > :: terms > ( ) ;", False),
-    ],
-)
-def test_forwarding(name: str, body: str, forwards: bool) -> None:
-    """A member that only forwards (its name at the chain's end, or one call on the view) is S3's; others are not."""
-    words = ["auto", name, "(", ")", "const", "{", *body.split(), "}"]
-    assert bool(forwarding(name, words)) == forwards
-
-
 BUILDER_PRELUDE = """#pragma once
 #include "lib/atom_data.hpp"
 namespace urd {
@@ -1303,6 +1338,19 @@ def test_a_key_of_a_kind_with_no_record_stays_a_key() -> None:
 def test_a_template_header_names_its_parameters() -> None:
     assert parameters_of("template < typename F , typename C >") == ["F", "C"]
     assert parameters_of("template < typename F > requires std :: same_as < F , G >") == ["F"]
+
+
+@pytest.mark.parametrize(
+    ("short", "store"),
+    [
+        ("urd::Sequence<urd::index<A>,urd::flat>", "urd::Store<urd::sequence<urd::index<A>>,urd::flat>"),
+        ("urd::Map<A,urd::Set<B>>", "urd::Store<urd::map<A,urd::Store<urd::set<B>>>>"),
+        ("std::optional<urd::Sequence<int>>", "std::optional<urd::Store<urd::sequence<int>>>"),
+        ("lib::Sequence<int>", "lib::Sequence<int>"),
+    ],
+)
+def test_a_short_name_is_the_store_it_stands_for(short: str, store: str) -> None:
+    assert spelled_out(short) == store
 
 
 def test_a_builder_chooses_the_tags_of_its_stores() -> None:
